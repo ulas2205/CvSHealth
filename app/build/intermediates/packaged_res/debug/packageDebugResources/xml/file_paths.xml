@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <!-- Raporlar (PDF/XLSX) uygulama özel dizininde tutulur, FileProvider ile paylaşılır -->
-    <files-path name="reports" path="reports/" />
-    <cache-path name="shared_cache" path="shared/" />
-</paths>

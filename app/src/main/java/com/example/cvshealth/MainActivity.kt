@@ -1,6 +1,7 @@
 package com.example.cvshealth
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,6 +11,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
+import android.text.method.DigitsKeyListener
+import android.view.inputmethod.InputMethodManager
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.TextWatcher
@@ -377,21 +380,34 @@ class MainActivity : AppCompatActivity() {
 
         if (selectedMetric == MetricType.GLUCOSE) {
             valueInput.hint = "Önce öğün durumunu seçin"
-            valueInput.isEnabled = false
+            // Klavyeyle girilemesin, ama alan tıklanabilir kalmalı: isEnabled = false
+            // alan üzerindeki tıklamayı engellediği için öğün durumu diyaloğu açılmıyordu
+            // ve değer hiç girilemiyordu.
+            valueInput.keyListener = null
             // Değer alanına tıklanınca öğün durumu seçimi açılır
-            valueInputTil.setOnClickListener {
+            valueInput.setOnClickListener {
                 if (glucoseMealState == null) {
                     val items = arrayOf("Aç", "Tok")
                     com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
                         .setTitle("Öğün durumu seçin")
                         .setSingleChoiceItems(items, -1) { _, which ->
                             glucoseMealState = items[which]
-                            valueInput.isEnabled = true
-                            valueInput.hint = "Değer ($glucoseMealState)"
-                            valueInput.requestFocus()
                         }
-                        .setPositiveButton("Tamam", null)
-                        .setNegativeButton("Vazgeç", null)
+                        .setPositiveButton("Tamam") { _, _ ->
+                            valueInput.hint = "Değer ($glucoseMealState)"
+                            valueInput.inputType =
+                                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                            valueInput.keyListener =
+                                DigitsKeyListener.getInstance(true, true)
+                            valueInput.isEnabled = true
+                            valueInput.requestFocus()
+                            val imm =
+                                getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                            imm.showSoftInput(valueInput, InputMethodManager.SHOW_IMPLICIT)
+                        }
+                        .setNegativeButton("Vazgeç") { _, _ ->
+                            // Seçilmediği sürece değer girişi engellenmeye devam eder
+                        }
                         .show()
                 }
             }
