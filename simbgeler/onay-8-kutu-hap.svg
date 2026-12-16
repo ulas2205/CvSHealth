@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="bg8" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#243377"/>
+      <stop offset="100%" stop-color="#080B1F"/>
+    </linearGradient>
+    <linearGradient id="box8" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#13AFC4"/>
+      <stop offset="100%" stop-color="#0E7C8C"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" rx="46" fill="url(#bg8)"/>
+  <!-- İlaç kutusu + hap -->
+  <rect x="44" y="70" width="112" height="80" rx="18" fill="url(#box8)"/>
+  <rect x="44" y="70" width="112" height="26" rx="13" fill="#FFFFFF" opacity="0.25"/>
+  <path d="M44 106 H 156" stroke="#0B0F2B" stroke-width="4" opacity="0.35"/>
+  <rect x="72" y="126" width="56" height="10" rx="5" fill="#FFFFFF" opacity="0.55"/>
+  <g transform="rotate(-30 146 56)">
+    <rect x="118" y="44" width="56" height="26" rx="13" fill="#FFC978"/>
+    <path d="M146 44 v26" stroke="#0B0F2B" stroke-width="4" opacity="0.4"/>
+    <rect x="123" y="48" width="20" height="8" rx="4" fill="#FFFFFF" opacity="0.45"/>
+  </g>
+  <circle cx="60" cy="44" r="5" fill="#7BF0F7" opacity="0.8"/>
+</svg>

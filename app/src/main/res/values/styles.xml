@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ThemeOverlay.CvSHealth.Tabs" parent="Widget.MaterialComponents.TabLayout">
+        <item name="tabIndicatorColor">@color/cv_indigo</item>
+        <item name="tabSelectedTextColor">@color/cv_indigo</item>
+        <item name="tabTextColor">@color/cv_tab_unselected</item>
+        <item name="tabIconTint">@color/cv_tab_icon_tint</item>
+        <item name="tabRippleColor">@color/cv_tab_ripple</item>
+        <item name="tabPaddingStart">8dp</item>
+        <item name="tabPaddingEnd">8dp</item>
+        <item name="tabMinWidth">0dp</item>
+    </style>
+</resources>

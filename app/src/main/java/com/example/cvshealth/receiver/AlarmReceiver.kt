@@ -1,0 +1,153 @@
+package com.example.cvshealth.receiver
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.example.cvshealth.data.CvSHealthDatabase
+import com.example.cvshealth.data.IntakeLog
+import com.example.cvshealth.data.IntakeStatus
+import com.example.cvshealth.data.MeasurementReminderType
+import com.example.cvshealth.notification.AlarmExtras
+import com.example.cvshealth.notification.AlarmScheduler
+import com.example.cvshealth.notification.NotificationHelper
+import com.example.cvshealth.notification.ScheduleCalculator
+import com.example.cvshealth.widget.WidgetUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/** Kesin alarmları karşılar: ilaç alımı, erteleme tekrarı ve ölçüm hatırlatıcıları. */
+class AlarmReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                handle(context.applicationContext, intent)
+            } catch (_: Exception) {
+                // Alarm yolunda sessiz geç; uygulama açılışında scheduleAll tazeler.
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private suspend fun handle(context: Context, intent: Intent) {
+        val type = intent.getStringExtra(AlarmExtras.KEY_TYPE) ?: AlarmExtras.TYPE_INTAKE
+        val db = CvSHealthDatabase.getInstance(context)
+        when (type) {
+            AlarmExtras.TYPE_MEASUREMENT -> handleMeasurement(context, db, intent)
+            AlarmExtras.TYPE_SNOOZE -> handleSnooze(context, db, intent)
+            AlarmExtras.TYPE_WATER_CHECK -> handleWaterCheck(context, db)
+            AlarmExtras.TYPE_WEIGHT_CHECK -> handleWeightCheck(context, db)
+            else -> handleIntake(context, db, intent)
+        }
+    }
+
+    private suspend fun handleIntake(context: Context, db: CvSHealthDatabase, intent: Intent) {
+        val scheduleId = intent.getLongExtra(AlarmExtras.KEY_SCHEDULE_ID, -1L)
+        val medicationId = intent.getLongExtra(AlarmExtras.KEY_MEDICATION_ID, -1L)
+        val plannedAt = intent.getLongExtra(AlarmExtras.KEY_PLANNED_AT, System.currentTimeMillis())
+        val doseAmount = intent.getDoubleExtra(AlarmExtras.KEY_DOSE_AMOUNT, 1.0)
+        if (scheduleId <= 0L || medicationId <= 0L) return
+        val medication = db.medicationDao().getById(medicationId) ?: return
+        val settings = db.settingsDao().get()
+
+        val existing = db.intakeLogDao().getByScheduleAndPlanned(scheduleId, plannedAt)
+        val savedLog = existing ?: run {
+            val log = IntakeLog(
+                scheduleId = scheduleId,
+                medicationId = medicationId,
+                plannedAt = plannedAt,
+                takenAt = 0L,
+                status = IntakeStatus.MISSED,
+                amountUsed = doseAmount
+            )
+            log.copy(id = db.intakeLogDao().insert(log))
+        }
+
+        NotificationHelper.showIntakeNotification(context, savedLog, medication, settings)
+        WidgetUpdater.updateAll(context)
+
+        // Sonraki alımı kur
+        val schedule = db.scheduleDao().getById(scheduleId) ?: return
+        val next = ScheduleCalculator.nextOccurrence(
+            schedule.timeHhmm, schedule.repeatType, schedule.daysOfWeek,
+            schedule.intervalDays, schedule.startDate, schedule.endDate,
+            System.currentTimeMillis()
+        ) ?: return
+        AlarmScheduler.scheduleIntake(context, schedule, next)
+    }
+
+    private suspend fun handleSnooze(context: Context, db: CvSHealthDatabase, intent: Intent) {
+        val logId = intent.getLongExtra(AlarmExtras.KEY_LOG_ID, -1L)
+        if (logId <= 0L) return
+        val log = db.intakeLogDao().getById(logId) ?: return
+        val medication = db.medicationDao().getById(log.medicationId) ?: return
+        val settings = db.settingsDao().get()
+        NotificationHelper.showIntakeNotification(context, log, medication, settings)
+    }
+
+    /** 12:01 kontrolü: bugün öğlene kadar su kaydı yoksa tavsiye bildirimi göster, ertesi güne kur. */
+    private suspend fun handleWaterCheck(context: Context, db: CvSHealthDatabase) {
+        try {
+            AlarmScheduler.scheduleWaterCheck(context)
+            val settings = db.settingsDao().get()
+            if (settings?.notificationsEnabled == false) return
+            val now = System.currentTimeMillis()
+            val startToday = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val todaysWater = db.metricEntryDao()
+                .observeByTypeInRange(com.example.cvshealth.data.MetricType.WATER, startToday, now)
+                .first()
+            if (todaysWater.isEmpty()) {
+                NotificationHelper.showWaterRecommendation(context)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Pazar 08:00 kontrolü: son 7 günde kilo kaydı yoksa tartım bildirimi, sonra gelecek pazara kur. */
+    private suspend fun handleWeightCheck(context: Context, db: CvSHealthDatabase) {
+        try {
+            AlarmScheduler.scheduleWeightCheck(context)
+            val settings = db.settingsDao().get()
+            if (settings?.notificationsEnabled == false) return
+            val now = System.currentTimeMillis()
+            val weekAgo = now - 7L * 86_400_000L
+            val recent = db.metricEntryDao()
+                .observeByTypeInRange(com.example.cvshealth.data.MetricType.WEIGHT, weekAgo, now)
+                .first()
+            if (recent.isEmpty()) {
+                NotificationHelper.showWeightRecommendation(context)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun handleMeasurement(context: Context, db: CvSHealthDatabase, intent: Intent) {
+        val reminderId = intent.getLongExtra(AlarmExtras.KEY_REMINDER_ID, -1L)
+        val metricTypeName = intent.getStringExtra(AlarmExtras.KEY_METRIC_TYPE) ?: return
+        val reminder = db.measurementReminderDao().getEnabled()
+            .firstOrNull { it.id == reminderId } ?: return
+        val label = when (reminder.metricType) {
+            MeasurementReminderType.GLUCOSE -> "Şeker"
+            MeasurementReminderType.BLOOD_PRESSURE -> "Tansiyon"
+            MeasurementReminderType.WATER -> "Su"
+            MeasurementReminderType.WEIGHT -> "Tartım (kilo)"
+        }
+        NotificationHelper.showMeasurementNotification(context, reminderId, metricTypeName, label)
+        val next = ScheduleCalculator.nextOccurrence(
+            reminder.timeHhmm,
+            com.example.cvshealth.data.RepeatType.valueOf(reminder.repeatType.name),
+            reminder.daysOfWeek, 1, reminder.startDate, reminder.endDate,
+            System.currentTimeMillis()
+        ) ?: return
+        AlarmScheduler.scheduleMeasurement(context, reminder.id, reminder.metricType.name, next)
+    }
+}

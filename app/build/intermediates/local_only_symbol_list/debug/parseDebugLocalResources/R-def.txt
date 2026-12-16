@@ -1,0 +1,28 @@
+R_DEF: Internal format may change without notice
+local
+color cv_indigo
+color cv_tab_icon_tint
+color cv_tab_ripple
+color cv_tab_unselected
+color ic_launcher_background
+drawable ic_launcher_foreground
+drawable ic_tab_measure
+drawable ic_tab_meds
+drawable ic_tab_more
+drawable ic_tab_reports
+drawable widget_background
+id widget_item_text
+id widget_list
+id widget_root
+id widget_taken_checkbox
+id widget_title
+layout widget_upcoming_intakes
+layout widget_upcoming_item
+mipmap ic_launcher
+mipmap ic_launcher_round
+string app_name
+string medical_disclaimer
+string widget_upcoming_title
+style ThemeOverlay.CvSHealth.Tabs
+xml file_paths
+xml upcoming_intakes_widget_info

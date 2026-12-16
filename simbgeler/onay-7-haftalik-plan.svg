@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="bg7" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2C3E8F"/>
+      <stop offset="100%" stop-color="#0B0F2B"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" rx="46" fill="url(#bg7)"/>
+  <!-- Haftalık plan: 7 nokta, birleşik çizgi, biri işaretle seçili -->
+  <path d="M36 128 H 164" stroke="#13AFC4" stroke-width="7" stroke-linecap="round" opacity="0.9"/>
+  <circle cx="46" cy="128" r="11" fill="#FFFFFF"/>
+  <circle cx="78" cy="128" r="11" fill="#FFFFFF"/>
+  <circle cx="110" cy="128" r="11" fill="#FFC978"/>
+  <circle cx="142" cy="128" r="11" fill="#FFFFFF" opacity="0.45"/>
+  <circle cx="110" cy="82" r="30" fill="none" stroke="#13AFC4" stroke-width="7" opacity="0.95"
+          stroke-dasharray="140 49" stroke-linecap="round" transform="rotate(-90 110 82)"/>
+  <path d="M110 66 V 82 L 122 90" fill="none" stroke="#FFFFFF" stroke-width="7"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M52 158 H 84" stroke="#7BF0F7" stroke-width="6" stroke-linecap="round" opacity="0.8"/>
+</svg>

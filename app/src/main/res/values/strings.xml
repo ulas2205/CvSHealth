@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CvSHealth</string>
+    <string name="widget_upcoming_title">Gelecek Alımlar</string>
+    <string name="medical_disclaimer">Bu uygulama tıbbi değerlendirme değildir. Kararlarınız için doktorunuza danışın.</string>
+</resources>

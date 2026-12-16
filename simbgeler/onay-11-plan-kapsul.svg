@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="bg11" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2C3E8F"/>
+      <stop offset="100%" stop-color="#0B0F2B"/>
+    </linearGradient>
+    <linearGradient id="half11a" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#41DCE6"/>
+      <stop offset="100%" stop-color="#13AFC4"/>
+    </linearGradient>
+    <linearGradient id="half11b" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFD9A0"/>
+      <stop offset="100%" stop-color="#FFC978"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" rx="46" fill="url(#bg11)"/>
+  <!-- Haftalık plan: 7 nokta, birleşik çizgi, biri işaretle seçili -->
+  <path d="M36 128 H 164" stroke="#13AFC4" stroke-width="7" stroke-linecap="round" opacity="0.9"/>
+  <circle cx="46" cy="128" r="11" fill="#FFFFFF"/>
+  <circle cx="78" cy="128" r="11" fill="#FFFFFF"/>
+  <circle cx="110" cy="128" r="11" fill="#FFC978"/>
+  <circle cx="142" cy="128" r="11" fill="#FFFFFF" opacity="0.45"/>
+  <!-- Saatin yerine: iki yarısı farklı renkte kapsül -->
+  <g transform="rotate(-35 100 82)">
+    <rect x="68" y="52" width="64" height="60" rx="30" fill="url(#half11a)"/>
+    <path d="M100 52 a 30 30 0 0 1 0 60 z" fill="url(#half11b)"/>
+    <rect x="76" y="58" width="26" height="14" rx="7" fill="#FFFFFF" opacity="0.35"/>
+  </g>
+  <path d="M52 158 H 84" stroke="#7BF0F7" stroke-width="6" stroke-linecap="round" opacity="0.8"/>
+</svg>

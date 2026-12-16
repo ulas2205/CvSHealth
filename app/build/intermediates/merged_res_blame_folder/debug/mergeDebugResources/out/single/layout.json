@@ -1,0 +1,10 @@
+[
+    {
+        "merged": "com.example.cvshealth.app-mergeDebugResources-45:/layout/widget_upcoming_item.xml",
+        "source": "com.example.cvshealth.app-main-48:/layout/widget_upcoming_item.xml"
+    },
+    {
+        "merged": "com.example.cvshealth.app-mergeDebugResources-45:/layout/widget_upcoming_intakes.xml",
+        "source": "com.example.cvshealth.app-main-48:/layout/widget_upcoming_intakes.xml"
+    }
+]

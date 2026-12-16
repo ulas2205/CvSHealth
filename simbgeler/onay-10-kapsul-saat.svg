@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="bg10" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2C3E8F"/>
+      <stop offset="100%" stop-color="#0B0F2B"/>
+    </linearGradient>
+    <linearGradient id="half10a" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#41DCE6"/>
+      <stop offset="100%" stop-color="#13AFC4"/>
+    </linearGradient>
+    <linearGradient id="half10b" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFD9A0"/>
+      <stop offset="100%" stop-color="#FFC978"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" rx="46" fill="url(#bg10)"/>
+  <!-- Çember, altın ilerleme yayı ve kapsül ibreleri -->
+  <circle cx="100" cy="100" r="58" fill="none" stroke="#13AFC4" stroke-width="7" opacity="0.9"/>
+  <circle cx="100" cy="100" r="58" fill="none" stroke="#FFC978" stroke-width="7"
+          stroke-dasharray="73 292" stroke-linecap="round" transform="rotate(38 100 100)"/>
+  <!-- Saat ibreleri: kapsül yarıları -->
+  <g transform="rotate(-52 100 100)">
+    <rect x="93" y="52" width="14" height="52" rx="7" fill="url(#half10a)"/>
+  </g>
+  <g transform="rotate(96 100 100)">
+    <rect x="93" y="96" width="14" height="46" rx="7" fill="url(#half10b)"/>
+  </g>
+  <circle cx="100" cy="100" r="9" fill="#FFFFFF"/>
+  <circle cx="100" cy="100" r="4" fill="#1E2866"/>
+  <!-- Kapsül parçacıkları -->
+  <g transform="rotate(-35 44 52)">
+    <rect x="32" y="44" width="24" height="12" rx="6" fill="#13AFC4"/>
+  </g>
+  <g transform="rotate(-35 156 150)">
+    <rect x="144" y="144" width="24" height="12" rx="6" fill="#FFC978" opacity="0.9"/>
+  </g>
+</svg>

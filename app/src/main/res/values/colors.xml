@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#1E2866</color>
+    <color name="cv_indigo">#1E2866</color>
+    <color name="cv_tab_unselected">#757575</color>
+    <color name="cv_tab_ripple">#22000000</color>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cv_indigo">#1E2866</color>
+    <color name="cv_tab_ripple">#22000000</color>
+    <color name="cv_tab_unselected">#757575</color>
+    <color name="ic_launcher_background">#1E2866</color>
+    <string name="app_name">CvSHealth</string>
+    <string name="medical_disclaimer">Bu uygulama tıbbi değerlendirme değildir. Kararlarınız için doktorunuza danışın.</string>
+    <string name="widget_upcoming_title">Gelecek Alımlar</string>
+    <style name="ThemeOverlay.CvSHealth.Tabs" parent="Widget.MaterialComponents.TabLayout">
+        <item name="tabIndicatorColor">@color/cv_indigo</item>
+        <item name="tabSelectedTextColor">@color/cv_indigo</item>
+        <item name="tabTextColor">@color/cv_tab_unselected</item>
+        <item name="tabIconTint">@color/cv_tab_icon_tint</item>
+        <item name="tabRippleColor">@color/cv_tab_ripple</item>
+        <item name="tabPaddingStart">8dp</item>
+        <item name="tabPaddingEnd">8dp</item>
+        <item name="tabMinWidth">0dp</item>
+    </style>
+</resources>
