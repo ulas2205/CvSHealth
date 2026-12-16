@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private var selectedMetric: MetricType = MetricType.GLUCOSE
     private var metricsListBox: LinearLayout? = null
     private lateinit var valueInputRef: EditText
+    private lateinit var valueInputTilRef: TextInputLayout
 
     /** Bir su bardağı = 200 mL (standart su bardağı / NHS 200 ml tumbler ölçüsü). */
     private val glassMl = 200.0
@@ -331,13 +332,14 @@ class MainActivity : AppCompatActivity() {
                         UiType.WATER -> MetricType.WATER
                         UiType.WEIGHT -> MetricType.WEIGHT
                     }
-                    if (::valueInputRef.isInitialized) {
-                        valueInputRef.hint = if (selectedMetric == MetricType.WATER) {
+                    if (::valueInputRef.isInitialized && ::valueInputTilRef.isInitialized) {
+                        valueInputTilRef.hint = if (selectedMetric == MetricType.WATER) {
                             "Bardak sayısı (örn. 2)"
                         } else {
                             "Değer"
                         }
                         valueInputRef.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
+                        valueInputTilRef.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
                     }
                     bpRowRef?.visibility = if (selectedUi == UiType.BP) View.VISIBLE else View.GONE
                     updateMetricsList()
@@ -373,44 +375,37 @@ class MainActivity : AppCompatActivity() {
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         valueInputRef = valueInput
-        valueInput.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
+        valueInputTilRef = valueInputTil
+        valueInputTil.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
 
-        // Şeker ölçümü için öğün durumu seçimi (Öğünsüz / Tok)
         var glucoseMealState: String? = null
-
         if (selectedMetric == MetricType.GLUCOSE) {
-            valueInput.hint = "Önce öğün durumunu seçin"
-            // Klavyeyle girilemesin, ama alan tıklanabilir kalmalı: isEnabled = false
-            // alan üzerindeki tıklamayı engellediği için öğün durumu diyaloğu açılmıyordu
-            // ve değer hiç girilemiyordu.
-            valueInput.keyListener = null
-            // Değer alanına tıklanınca öğün durumu seçimi açılır
-            valueInput.setOnClickListener {
-                if (glucoseMealState == null) {
-                    val items = arrayOf("Aç", "Tok")
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
-                        .setTitle("Öğün durumu seçin")
-                        .setSingleChoiceItems(items, -1) { _, which ->
-                            glucoseMealState = items[which]
-                        }
-                        .setPositiveButton("Tamam") { _, _ ->
-                            valueInput.hint = "Değer ($glucoseMealState)"
-                            valueInput.inputType =
-                                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                            valueInput.keyListener =
-                                DigitsKeyListener.getInstance(true, true)
-                            valueInput.isEnabled = true
-                            valueInput.requestFocus()
-                            val imm =
-                                getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                            imm.showSoftInput(valueInput, InputMethodManager.SHOW_IMPLICIT)
-                        }
-                        .setNegativeButton("Vazgeç") { _, _ ->
-                            // Seçilmediği sürece değer girişi engellenmeye devam eder
-                        }
-                        .show()
-                }
+            // Değer alanını gizle: önce aç/tok seçilmeli
+            valueInputTil.visibility = View.GONE
+            valueInput.visibility = View.GONE
+            valueInputTilRef = valueInputTil
+            valueInputRef = valueInput
+            val mealBtn = button("Aç / Tok seç") {
+                val items = arrayOf("Aç", "Tok")
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("Öğün durumu seçin")
+                    .setSingleChoiceItems(items, -1) { _, which ->
+                        glucoseMealState = items[which]
+                    }
+                    .setPositiveButton("Tamam") { _, _ ->
+                        valueInputTil.visibility = View.VISIBLE
+                        valueInput.visibility = View.VISIBLE
+                        valueInput.isEnabled = true
+                        valueInput.keyListener = android.text.method.DigitsKeyListener.getInstance(true, true)
+                        valueInput.hint = "Değer ($glucoseMealState)"
+                        valueInput.requestFocus()
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                        imm.showSoftInput(valueInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                    }
+                    .setNegativeButton("Vazgeç") { _, _ -> }
+                    .show()
             }
+            root.addView(mealBtn)
         } else {
             valueInput.isEnabled = true
         }
@@ -449,7 +444,7 @@ class MainActivity : AppCompatActivity() {
                 return@button
             }
             if (selectedMetric == MetricType.GLUCOSE && glucoseMealState == null) {
-                toast("Lütfen önce öğün durumunu seçin (Öğünsüz / Tok)")
+                toast("Lütfen önce öğün durumunu seçin (Aç / Tok)")
                 return@button
             }
             val value = valueInput.text.toString().replace(",", ".").toDoubleOrNull()
@@ -462,7 +457,7 @@ class MainActivity : AppCompatActivity() {
             // Su girişinde sayı bardak demektir: mL'ye çevirerek sakla (1 bardak = 200 mL)
             val storedValue = if (type == MetricType.WATER) value * glassMl else value
             var note = noteInput.text.toString().trim()
-            if (type == MetricType.GLUCOSE) {
+            if (type == MetricType.GLUCOSE && glucoseMealState != null) {
                 note = if (note.isBlank()) glucoseMealState!! else "[$glucoseMealState] $note"
             }
             lifecycleScope.launch(Dispatchers.IO) {
@@ -748,16 +743,12 @@ class MainActivity : AppCompatActivity() {
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { stock.setText(fmtNum(it.currentStock)) }
-        val timePicker = TimePicker(this).apply {
-            setIs24HourView(true)
-            hour = 8
-            minute = 0
-        }
+        val (timeTil, timeInput) = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
+        timeInput.setText("08:00")
 
-        val container = formLayout(nameTil, doseTil, minStockTil, maxStockTil, stockTil)
+        val container = formLayout(nameTil, doseTil, minStockTil, maxStockTil, stockTil, timeTil)
         if (isNew) {
-            container.addView(text("İlk alım saati (isteğe bağlı)", 16f, bold = true))
-            container.addView(timePicker)
+            // timeTil zaten formda; başlık olarak saat alanı yeterli
         } else {
             container.addView(text("Kayıtlı saatler", 16f, bold = true))
             val schedules = schedulesByMed[existing.id].orEmpty()
@@ -782,10 +773,10 @@ class MainActivity : AppCompatActivity() {
                 })
                 container.addView(row)
             }
-            container.addView(text("Yeni saat ekle", 16f, bold = true))
-            container.addView(timePicker)
+            container.addView(text("Yeni saat ekle", 14f, bold = true))
             container.addView(button("Saati Ekle") {
-                val hhmm = String.format(Locale.getDefault(), "%02d:%02d", timePicker.hour, timePicker.minute)
+                val hhmm = timeInput.text.toString().trim()
+                if (!timeRegex.matches(hhmm)) { toast("Saat HH:mm biçiminde olmalı"); return@button }
                 scheduleAddedViaButton = true
                 lifecycleScope.launch(Dispatchers.IO) {
                     // İkinci/ek saatler aynı dozu kullanır (doz başta giriliyor)
@@ -807,13 +798,15 @@ class MainActivity : AppCompatActivity() {
             })
         }
 
+        val scroll = android.widget.ScrollView(this).apply { addView(container) }
         val builder = AlertDialog.Builder(this)
             .setTitle(if (isNew) "İlaç Kaydı" else "İlacı Düzenle")
-            .setView(container)
+            .setView(scroll)
             .setPositiveButton("Kaydet") { _, _ ->
                 val medName = name.text.toString().trim()
                 if (medName.isBlank()) { toast("İlaç adı gerekli"); return@setPositiveButton }
-                val hhmm = String.format(Locale.getDefault(), "%02d:%02d", timePicker.hour, timePicker.minute)
+                val hhmm = timeInput.text.toString().trim()
+                if (!timeRegex.matches(hhmm)) { toast("Saat HH:mm biçiminde olmalı"); return@setPositiveButton }
                 val now = System.currentTimeMillis()
                 val newMin = parseNum(minStock.text.toString())
                 val newMax = parseNum(maxStock.text.toString())
