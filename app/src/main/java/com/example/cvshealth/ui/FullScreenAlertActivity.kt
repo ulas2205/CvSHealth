@@ -107,17 +107,20 @@ class FullScreenAlertActivity : AppCompatActivity() {
         fun actionButton(label: String, bgColor: Int, action: String): Button {
             val b = Button(this@FullScreenAlertActivity).apply {
                 text = label
-                textSize = 18f
+                textSize = 14f
+                minWidth = 0
+                minimumWidth = 0
+                isAllCaps = false
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 14 * density
                     setColor(bgColor)
                 }
-                setPadding((20 * density).toInt(), (14 * density).toInt(), (20 * density).toInt(), (14 * density).toInt())
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = (12 * density).toInt() }
+                setPadding((6 * density).toInt(), (14 * density).toInt(), (6 * density).toInt(), (14 * density).toInt())
+                // Dört buton ekrana eşit sığsın (Yoksay sağ kenardan taşmasın)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginEnd = (6 * density).toInt() }
                 setOnClickListener {
                     val log = IntakeLog(
                         id = logId, scheduleId = scheduleId, medicationId = medicationId,

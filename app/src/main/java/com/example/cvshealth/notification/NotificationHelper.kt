@@ -180,6 +180,21 @@ object NotificationHelper {
         RingtonePlayer.start(context.applicationContext, settings?.soundUri ?: "")
     }
 
+    /** Genel hatırlatıcı bildirimi (tek seferlik). */
+    fun showGeneralReminder(context: Context, text: String) {
+        val builder = NotificationCompat.Builder(context, MEAS_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Hatırlatıcı")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+        try {
+            NotificationManagerCompat.from(context).notify(7001, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
     fun showMeasurementNotification(context: Context, reminderId: Long, metricTypeName: String, label: String) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

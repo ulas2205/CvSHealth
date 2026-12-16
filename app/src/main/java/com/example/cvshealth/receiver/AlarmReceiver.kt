@@ -41,6 +41,23 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmExtras.TYPE_SNOOZE -> handleSnooze(context, db, intent)
             AlarmExtras.TYPE_WATER_CHECK -> handleWaterCheck(context, db)
             AlarmExtras.TYPE_WEIGHT_CHECK -> handleWeightCheck(context, db)
+            AlarmExtras.TYPE_GENERAL_REMINDER -> {
+                val text = intent.getStringExtra(AlarmExtras.KEY_REMINDER_TEXT) ?: "Hatırlatıcı"
+                NotificationHelper.showGeneralReminder(context, text)
+                // Tekrarlı hatırlatıcıysa bir sonraki anı kur
+                val prefs = context.getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
+                val repeat = prefs.getString("repeat", "ONE") ?: "ONE"
+                if (repeat != "ONE") {
+                    val next = AlarmScheduler.nextGeneralOccurrence(
+                        System.currentTimeMillis(), repeat,
+                        prefs.getString("days", "") ?: "", prefs.getLong("at", 0L)
+                    )
+                    if (next != null) {
+                        prefs.edit().putLong("at", next).apply()
+                        AlarmScheduler.scheduleGeneralReminder(context, next, text)
+                    }
+                }
+            }
             else -> handleIntake(context, db, intent)
         }
     }

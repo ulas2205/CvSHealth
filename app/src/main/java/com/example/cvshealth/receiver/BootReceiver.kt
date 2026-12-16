@@ -24,5 +24,15 @@ class BootReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+        // Evden ayrılma nöbeti açıksa servisi yeniden başlat
+        val prefs = context.getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
+        if ((prefs.getString("trigger", "TIME") ?: "TIME") == "HOME_LEAVE" &&
+            !(prefs.getString("text", "") ?: "").isBlank()
+        ) {
+            try {
+                val svc = android.content.Intent(context, com.example.cvshealth.service.HomeWatchService::class.java)
+                if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(svc) else context.startService(svc)
+            } catch (_: Exception) { }
+        }
     }
 }

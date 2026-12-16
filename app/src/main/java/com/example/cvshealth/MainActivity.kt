@@ -64,6 +64,7 @@ import com.example.cvshealth.data.Target
 import com.example.cvshealth.notification.AlarmScheduler
 import com.example.cvshealth.notification.NotificationHelper
 import com.example.cvshealth.report.ReportGenerator
+import com.example.cvshealth.service.HomeWatchService
 import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -178,6 +179,7 @@ class MainActivity : AppCompatActivity() {
         )
         setContentView(outer)
 
+        ensureHomeWatch()
         refresh()
     }
 
@@ -242,12 +244,11 @@ class MainActivity : AppCompatActivity() {
                 metricsSection()
             }
             1 -> medicationsSection()
-            2 -> reportsSection()
-            else -> {
+            2 -> {
                 todaySection()
-                remindersSection()
-                settingsSection()
+                reportsSection()
             }
+            else -> generalReminderSection()
         }
         root.addView(text(
             "Not: Bu uygulama tıbbi tanı veya tedavi önermez; yalnızca kayıt ve hatırlatma yapar.",
@@ -692,6 +693,207 @@ class MainActivity : AppCompatActivity() {
         root.addView(button("Sistem varsayılanına dön") {
             saveSettings(current.copy(soundUri = "", soundTitle = ""))
         })
+    }
+
+    /** Genel Hatırlatıcı: metin + tetikleyici (tarih/saat ya da evden ayrılma) + tekrar. */
+    private fun generalReminderSection() {
+        root.addView(sectionTitle("Genel Hatırlatıcı"))
+        root.addView(text("Hatırlatıcı metnini yaz; tarih ve saati seç ya da evden ayrılınca uyar. Kaydedince bildirim gelir.", 13f, color = Color.GRAY))
+        val prefs = getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
+        val textInput = editText("Hatırlatıcı metni")
+        prefs.getString("text", null)?.let { textInput.setText(it) }
+
+        // Tetikleyici: tarih/saat ya da evden ayrılma
+        val triggerTypes = listOf("TIME", "HOME_LEAVE")
+        val triggerSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Tarih ve saat", "Evden ayrıldığımda")
+            )
+            setSelection(triggerTypes.indexOf(prefs.getString("trigger", "TIME")).coerceAtLeast(0))
+        }
+
+        // Tekrar: tek seferlik / günlük / haftalık / aylık / yıllık
+        val repeatTypes = listOf("ONE", "DAILY", "WEEKLY", "MONTHLY", "YEARLY")
+        val repeatSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Tek seferlik", "Günlük", "Haftalık", "Aylık", "Yıllık")
+            )
+            setSelection(repeatTypes.indexOf(prefs.getString("repeat", "ONE")).coerceAtLeast(0))
+        }
+        val savedDays = (prefs.getString("days", "") ?: "").split(",")
+        val dayChecks = listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz").mapIndexed { i, d ->
+            CheckBox(this).apply {
+                text = d
+                textSize = 12f
+                setPadding(0, 0, dp(6), 0)
+                isChecked = (i + 1).toString() in savedDays
+            }
+        }
+        val dayRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val row1 = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            val row2 = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            dayChecks.forEachIndexed { i, cb ->
+                (if (i < 4) row1 else row2).addView(
+                    cb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+            }
+            addView(row1)
+            addView(row2)
+        }
+
+        val timeField = editText("Tarih ve saat", InputType.TYPE_CLASS_DATETIME)
+        var pickedMillis = prefs.getLong("at", 0L)
+        val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+        fun showPicked() {
+            timeField.setText(if (pickedMillis > 0L) fmt.format(java.util.Date(pickedMillis)) else "")
+        }
+        showPicked()
+        timeField.keyListener = null
+        timeField.isFocusable = false
+        timeField.isFocusableInTouchMode = false
+        timeField.isCursorVisible = false
+        timeField.setOnClickListener {
+            pickDateTime(if (pickedMillis > 0L) pickedMillis else System.currentTimeMillis()) {
+                pickedMillis = it
+                showPicked()
+            }
+        }
+        val timeHolder = labeledField("Tarih ve saat", timeField)
+
+        fun updateVisibility() {
+            val home = triggerTypes[triggerSpinner.selectedItemPosition] == "HOME_LEAVE"
+            timeHolder.visibility = if (home) View.GONE else View.VISIBLE
+            repeatSpinner.visibility = if (home) View.GONE else View.VISIBLE
+            dayRow.visibility = if (!home && repeatSpinner.selectedItemPosition == 2) View.VISIBLE else View.GONE
+        }
+        triggerSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = updateVisibility()
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        repeatSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = updateVisibility()
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        updateVisibility()
+
+        root.addView(labeledField("Hatırlatıcı metni", textInput))
+        root.addView(text("Tetikleyici", 13f, color = Color.GRAY))
+        root.addView(triggerSpinner)
+        root.addView(timeHolder)
+        root.addView(text("Tekrar", 13f, color = Color.GRAY))
+        root.addView(repeatSpinner)
+        root.addView(dayRow)
+        root.addView(text("Evden ayrılma: kayıtlı ev WiFi ağ geçidi kaybolunca bildirir (servis arka planda çalışır).", 12f, color = Color.GRAY))
+
+        root.addView(button("Hatırlatıcıyı Kaydet", primary = true) {
+            val msg = textInput.text.toString().trim()
+            if (msg.isBlank()) { toast("Hatırlatıcı metni gir"); return@button }
+            val trigger = triggerTypes[triggerSpinner.selectedItemPosition]
+            val repeat = repeatTypes[repeatSpinner.selectedItemPosition]
+            val days = dayChecks.mapIndexedNotNull { i, cb -> if (cb.isChecked) (i + 1).toString() else null }.joinToString(",")
+            if (trigger == "TIME") {
+                if (repeat == "WEEKLY" && days.isEmpty()) { toast("Haftalık için en az bir gün seç"); return@button }
+                if (pickedMillis <= System.currentTimeMillis()) { toast("Geçmiş bir zaman seçildi"); return@button }
+            }
+            val editor = prefs.edit()
+                .putString("text", msg)
+                .putString("trigger", trigger)
+                .putString("repeat", repeat)
+                .putString("days", days)
+            if (trigger == "TIME") {
+                editor.putLong("at", pickedMillis)
+            } else {
+                // İlk kurulum ev WiFi'sinde olmalı; ağ geçidi bir kez kaydedildiyse uzaktan da seçilir
+                val saved = prefs.getString("home_gateway", null)
+                val gw = currentWifiGateway()
+                if (gw != null) {
+                    editor.putString("home_gateway", gw)
+                } else if (saved.isNullOrBlank()) {
+                    toast("İlk kurulum için Ev WiFi'sine bağlıyken kaydet")
+                    return@button
+                }
+                pickedMillis = 0L
+                editor.putLong("at", 0L)
+                startHomeWatch()
+            }
+            editor.apply()
+            if (trigger == "TIME") {
+                stopService(Intent(this, HomeWatchService::class.java))
+                val first = if (repeat == "ONE") pickedMillis else {
+                    AlarmScheduler.nextGeneralOccurrence(System.currentTimeMillis(), repeat, days, pickedMillis) ?: pickedMillis
+                }
+                prefs.edit().putLong("at", first).apply()
+                AlarmScheduler.scheduleGeneralReminder(this, first, msg)
+                toast("Hatırlatıcı kaydedildi: ${fmt.format(java.util.Date(first))}")
+            } else {
+                toast("Evden ayrılınca hatırlatılacak")
+            }
+        })
+    }
+
+    /** Aktif WiFi ağının varsayılan ağ geçidi (ev ağını tanımak için); WiFi yoksa null. */
+    private fun currentWifiGateway(): String? {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val net = cm.activeNetwork ?: return null
+        val caps = cm.getNetworkCapabilities(net) ?: return null
+        if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return null
+        val lp = cm.getLinkProperties(net) ?: return null
+        return lp.routes.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress
+    }
+
+    private fun startHomeWatch() {
+        try {
+            val intent = Intent(this, HomeWatchService::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Evden ayrılma nöbeti kayıtlıysa servisi (uygulama açılışında) tazele. */
+    private fun ensureHomeWatch() {
+        val p = getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
+        if ((p.getString("trigger", "TIME") ?: "TIME") == "HOME_LEAVE" &&
+            !(p.getString("home_gateway", null) ?: "").isBlank()
+        ) {
+            startHomeWatch()
+        }
+    }
+
+    /** Ajanda görünümlü takvim (MaterialDatePicker) + saat seçimi; epoch ms döndürür. */
+    private fun pickDateTime(initial: Long, onPicked: (Long) -> Unit) {
+        val picker = com.google.android.material.datepicker.MaterialDatePicker.Builder.datePicker()
+            .setSelection(initial)
+            .setTitleText("Tarih seç")
+            .build()
+        picker.addOnPositiveButtonClickListener { dateMillis ->
+            // MaterialDatePicker UTC gün başı döndürür; yerel güne çevir
+            val utc = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                timeInMillis = dateMillis
+            }
+            val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault())
+                .format(java.util.Date(if (initial > System.currentTimeMillis()) initial else System.currentTimeMillis()))
+            pickTime(hhmm) { picked ->
+                val parts = picked.split(":")
+                val local = Calendar.getInstance().apply {
+                    clear()
+                    set(
+                        utc.get(Calendar.YEAR), utc.get(Calendar.MONTH), utc.get(Calendar.DAY_OF_MONTH),
+                        parts[0].toInt(), parts[1].toInt()
+                    )
+                }
+                onPicked(local.timeInMillis)
+            }
+        }
+        picker.show(supportFragmentManager, "genel_hatirlatma_tarih")
     }
 
     private fun reportsSection() {

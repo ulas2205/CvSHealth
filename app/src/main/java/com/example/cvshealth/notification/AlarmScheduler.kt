@@ -21,12 +21,14 @@ object AlarmExtras {
     const val KEY_LOG_ID = "log_id"
     const val KEY_DOSE_AMOUNT = "dose_amount"
     const val KEY_METRIC_TYPE = "metric_type"
+    const val KEY_REMINDER_TEXT = "reminder_text"
 
     const val TYPE_INTAKE = "intake"
     const val TYPE_MEASUREMENT = "measurement"
     const val TYPE_SNOOZE = "snooze"
     const val TYPE_WATER_CHECK = "water_check"
     const val TYPE_WEIGHT_CHECK = "weight_check"
+    const val TYPE_GENERAL_REMINDER = "general_reminder"
 }
 
 /**
@@ -223,6 +225,79 @@ object AlarmScheduler {
         setAlarm(context, cal.timeInMillis, pi)
     }
 
+    /** Genel hatırlatıcı: tek seferlik, seçilen tarih/saatte metni bildirir. */
+    fun scheduleGeneralReminder(context: Context, triggerAt: Long, text: String) {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = "com.example.cvshealth.action.GENERAL_REMINDER"
+            putExtra(AlarmExtras.KEY_TYPE, AlarmExtras.TYPE_GENERAL_REMINDER)
+            putExtra(AlarmExtras.KEY_REMINDER_TEXT, text)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context, 777003, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        setAlarm(context, triggerAt, pi)
+    }
+
+    /**
+     * Genel hatırlatıcının bir sonraki çalışma anı. [anchor] saat/dakika (aylık-yıllıkta
+     * gün/ay) bilgisini taşır; [now] sonrasındaki ilk uygun an döner.
+     */
+    fun nextGeneralOccurrence(now: Long, repeat: String, days: String, anchor: Long): Long? {
+        val a = Calendar.getInstance().apply { timeInMillis = anchor }
+        val h = a.get(Calendar.HOUR_OF_DAY)
+        val m = a.get(Calendar.MINUTE)
+        fun build(y: Int, mo: Int, d: Int): Long = Calendar.getInstance().apply {
+            clear()
+            set(y, mo, d, h, m)
+        }.timeInMillis
+        val n = Calendar.getInstance().apply { timeInMillis = now }
+        return when (repeat) {
+            "DAILY" -> {
+                val today = build(n.get(Calendar.YEAR), n.get(Calendar.MONTH), n.get(Calendar.DAY_OF_MONTH))
+                if (today > now) today else {
+                    val t = Calendar.getInstance().apply { timeInMillis = today; add(Calendar.DAY_OF_YEAR, 1) }
+                    t.timeInMillis
+                }
+            }
+            "WEEKLY" -> {
+                val set = days.split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
+                if (set.isEmpty()) return null
+                for (off in 0..7) {
+                    val c = Calendar.getInstance().apply {
+                        timeInMillis = now
+                        add(Calendar.DAY_OF_YEAR, off)
+                    }
+                    val dow = c.get(Calendar.DAY_OF_WEEK)
+                    val iso = if (dow == Calendar.SUNDAY) 7 else dow - 1
+                    if (iso !in set) continue
+                    val t = build(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
+                    if (t > now) return t
+                }
+                null
+            }
+            "MONTHLY" -> {
+                val day = a.get(Calendar.DAY_OF_MONTH)
+                val c = Calendar.getInstance().apply { timeInMillis = now }
+                var t = build(c.get(Calendar.YEAR), c.get(Calendar.MONTH), minOf(day, c.getActualMaximum(Calendar.DAY_OF_MONTH)))
+                if (t <= now) {
+                    c.add(Calendar.MONTH, 1)
+                    t = build(c.get(Calendar.YEAR), c.get(Calendar.MONTH), minOf(day, c.getActualMaximum(Calendar.DAY_OF_MONTH)))
+                }
+                t
+            }
+            "YEARLY" -> {
+                val mo = a.get(Calendar.MONTH)
+                val day = a.get(Calendar.DAY_OF_MONTH)
+                val c = Calendar.getInstance().apply { timeInMillis = now }
+                var t = build(c.get(Calendar.YEAR), mo, minOf(day, c.getActualMaximum(Calendar.DAY_OF_MONTH)))
+                if (t <= now) t = build(c.get(Calendar.YEAR) + 1, mo, day)
+                t
+            }
+            else -> null
+        }
+    }
+
     fun cancelIntake(context: Context, scheduleId: Long) {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = "com.example.cvshealth.action.INTAKE_ALARM"
@@ -281,6 +356,20 @@ object AlarmScheduler {
         }
         scheduleWaterCheck(context)
         scheduleWeightCheck(context)
+        // Genel hatırlatıcı (SharedPreferences'ta saklanır) yeniden kur
+        val prefs = context.getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
+        var at = prefs.getLong("at", 0L)
+        val msg = prefs.getString("text", "") ?: ""
+        val generalRepeat = prefs.getString("repeat", "ONE") ?: "ONE"
+        if (at <= now && generalRepeat != "ONE") {
+            nextGeneralOccurrence(
+                now, generalRepeat, prefs.getString("days", "") ?: "", at
+            )?.let {
+                at = it
+                prefs.edit().putLong("at", it).apply()
+            }
+        }
+        if (at > now && msg.isNotBlank()) scheduleGeneralReminder(context, at, msg)
     }
 
     private fun com.example.cvshealth.data.ReminderRepeatType.toRepeatType(): RepeatType =

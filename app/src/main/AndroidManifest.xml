@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- Açılışta alarmları ve widget'ı yeniden kurma -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Evden ayrılma nöbetçisi (ön plan servisi) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:name=".CvSHealthApp"
@@ -78,6 +81,12 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/upcoming_intakes_widget_info" />
         </receiver>
+
+        <!-- Evden ayrılma nöbetçisi: ev WiFi ağ geçidi kaybolunca hatırlatır -->
+        <service
+            android:name=".service.HomeWatchService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Widget liste servisi -->
         <service

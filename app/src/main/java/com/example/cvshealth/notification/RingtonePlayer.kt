@@ -33,10 +33,13 @@ object RingtonePlayer {
 
     @Synchronized
     fun stop() {
+        // isPlaying kontrolüne güvenme: yanlış false dönerse eski zil çalmaya devam eder
+        // ve yeni zille birlikte üst üste biner. Her durumda durdur.
+        val current = ringtone
+        ringtone = null
         try {
-            if (ringtone?.isPlaying == true) ringtone?.stop()
+            current?.stop()
         } catch (_: Exception) {
         }
-        ringtone = null
     }
 }
