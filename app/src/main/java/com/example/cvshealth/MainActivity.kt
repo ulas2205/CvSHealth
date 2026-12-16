@@ -32,6 +32,7 @@ import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.CheckBox
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TimePicker
@@ -757,11 +758,6 @@ class MainActivity : AppCompatActivity() {
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { minStock.setText(fmtNum(it.minStock)) }
-        val maxStock = editText(
-            "En çok stok (isteğe bağlı)",
-            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-        existing?.let { maxStock.setText(fmtNum(it.maxStock)) }
         val stock = editText(
             if (isNew) "Başlangıç stoğu (isteğe bağlı)" else "Güncel stok",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -779,22 +775,80 @@ class MainActivity : AppCompatActivity() {
             pickTime(timeInput.text.toString()) { timeInput.setText(it) }
         }
 
+        // Tekrar türü: her gün / haftalık (gün seçimi) / X günde bir
+        val repeatTypes = listOf(RepeatType.DAILY, RepeatType.WEEKLY, RepeatType.INTERVAL)
+        val repeatSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Her gün", "Haftalık (gün seç)", "X günde bir")
+            )
+        }
+        val dayChecks = listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz").map { d ->
+            CheckBox(this).apply { text = d; textSize = 12f; setPadding(0, 0, dp(6), 0) }
+        }
+        // 7 gün tek satıra sığmıyor (Paz taşıyordu): 4 + 3 olarak iki satır
+        val dayRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val row1 = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            val row2 = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            // Eşit ağırlık: kutular satıra simetrik yayılır (4 + 3, ikinci satır ortalanır)
+            dayChecks.forEachIndexed { i, cb ->
+                (if (i < 4) row1 else row2).addView(
+                    cb,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+            }
+            addView(row1)
+            addView(row2)
+            visibility = View.GONE
+        }
+        val intervalInput = editText("", InputType.TYPE_CLASS_NUMBER)
+        val intervalHolder = labeledField("Kaç günde bir", intervalInput).apply { visibility = View.GONE }
+        repeatSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                dayRow.visibility = if (position == 1) View.VISIBLE else View.GONE
+                intervalHolder.visibility = if (position == 2) View.VISIBLE else View.GONE
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        val repeatLabel = text("Tekrar", 13f, color = Color.GRAY)
+
+        // Seçilen tekrar ayarını okur; haftalıkta gün seçilmemişse kayda izin vermez
+        fun readRepeat(): Triple<RepeatType, String, Int>? {
+            val rt = repeatTypes[repeatSpinner.selectedItemPosition]
+            val days = dayChecks.mapIndexedNotNull { i, cb ->
+                if (cb.isChecked) (i + 1).toString() else null
+            }.joinToString(",")
+            if (rt == RepeatType.WEEKLY && days.isEmpty()) {
+                toast("Haftalık için en az bir gün seç")
+                return null
+            }
+            val interval = intervalInput.text.toString().toIntOrNull()?.coerceAtLeast(1) ?: 1
+            return Triple(rt, days, interval)
+        }
+
         val container = if (isNew) {
             formLayout(
                 labeledField("İlaç adı", name),
                 labeledField("Doz (örn. 1)", dose),
                 labeledField("En az stok (isteğe bağlı)", minStock),
-                labeledField("En çok stok (isteğe bağlı)", maxStock),
                 labeledField("Başlangıç stoğu (isteğe bağlı)", stock),
-                labeledField("İlk doz saati (HH:mm)", timeInput)
+                labeledField("İlk doz saati (HH:mm)", timeInput),
+                repeatLabel, repeatSpinner, dayRow, intervalHolder
             )
         } else {
             formLayout(
                 labeledField("İlaç adı", name),
                 labeledField("Doz (örn. 1)", dose),
                 labeledField("En az stok (isteğe bağlı)", minStock),
-                labeledField("En çok stok (isteğe bağlı)", maxStock),
-                labeledField("Güncel stok", stock)
+                labeledField("Güncel stok", stock),
+                repeatLabel, repeatSpinner, dayRow, intervalHolder
             )
         }
         if (isNew) {
@@ -845,6 +899,7 @@ class MainActivity : AppCompatActivity() {
             renderSchedules(schedulesByMed[existing.id].orEmpty())
             container.addView(text("Yeni doz ekle", 14f, bold = true))
             container.addView(button("Doz Ekle") {
+                val repeat = readRepeat() ?: return@button
                 // Önce saat seçilir; seçim onaylanmadan hiçbir şey kaydedilmez
                 pickTime(timeInput.text.toString()) { picked ->
                     // Her doz: ilacın doz miktarı kadar stoktan düşer
@@ -855,6 +910,9 @@ class MainActivity : AppCompatActivity() {
                                 medicationId = existing.id,
                                 doseAmount = doseForSchedule,
                                 timeHhmm = picked,
+                                repeatType = repeat.first,
+                                daysOfWeek = repeat.second,
+                                intervalDays = repeat.third,
                                 startDate = startOfDay(System.currentTimeMillis())
                             )
                         )
@@ -880,15 +938,15 @@ class MainActivity : AppCompatActivity() {
                 if (isNew && !timeRegex.matches(hhmm)) { toast("Saat HH:mm biçiminde olmalı"); return@setPositiveButton }
                 val now = System.currentTimeMillis()
                 val newMin = parseNum(minStock.text.toString())
-                val newMax = parseNum(maxStock.text.toString())
                 val newStock = parseNum(stock.text.toString())
                 val doseText = dose.text.toString().trim()
+                val repeat = readRepeat() ?: return@setPositiveButton
                 lifecycleScope.launch(Dispatchers.IO) {
                     if (isNew) {
                         val med = Medication(
                             name = medName, dose = doseText, unit = "",
                             startDate = startOfDay(now),
-                            minStock = newMin, maxStock = newMax, currentStock = newStock,
+                            minStock = newMin, currentStock = newStock,
                             createdAt = now, updatedAt = now
                         )
                         val id = db.medicationDao().insert(med)
@@ -902,6 +960,9 @@ class MainActivity : AppCompatActivity() {
                                 medicationId = id,
                                 doseAmount = parseNum(doseText).let { if (it > 0.0) it else 1.0 },
                                 timeHhmm = hhmm,
+                                repeatType = repeat.first,
+                                daysOfWeek = repeat.second,
+                                intervalDays = repeat.third,
                                 startDate = startOfDay(now)
                             )
                         )
@@ -910,7 +971,7 @@ class MainActivity : AppCompatActivity() {
                         db.medicationDao().update(
                             existing.copy(
                                 name = medName, dose = doseText, unit = "",
-                                minStock = newMin, maxStock = newMax, currentStock = newStock,
+                                minStock = newMin, maxStock = existing.maxStock, currentStock = newStock,
                                 updatedAt = now
                             )
                         )
