@@ -759,7 +759,14 @@ class MainActivity : AppCompatActivity() {
         val timeInput = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
         timeInput.setText("08:00")
 
-        val container = formLayout(name, dose, minStock, maxStock, stock, timeInput)
+        val container = formLayout(
+            labeledField("İlaç adı", name),
+            labeledField("Doz (örn. 1)", dose),
+            labeledField("En az stok (isteğe bağlı)", minStock),
+            labeledField("En çok stok (isteğe bağlı)", maxStock),
+            labeledField(if (isNew) "Başlangıç stoğu (isteğe bağlı)" else "Güncel stok", stock),
+            labeledField("Saat (HH:mm)", timeInput)
+        )
         if (isNew) {
             // Saat alanı zaten formda; ayrıca başlık gerekmiyor
         } else {
@@ -1016,13 +1023,36 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(6); bottomMargin = dp(6) }
         }
 
+    /**
+     * Kalıcı etiket + giriş alanı. Etiket ayrı bir satır kapladığı için yazıyla
+     * üst üste binmesi mümkün değildir; alan doluyken de ne olduğu görünür kalır.
+     */
+    private fun labeledField(label: String, input: EditText): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                textSize = 13f
+                setTextColor(Color.GRAY)
+                setPadding(dp(4), dp(6), 0, 0)
+            })
+            input.hint = null
+            addView(input)
+        }
+
+    private fun collectEditTexts(v: View): List<EditText> = when (v) {
+        is EditText -> listOf(v)
+        is ViewGroup -> (0 until v.childCount).flatMap { collectEditTexts(v.getChildAt(it)) }
+        else -> emptyList()
+    }
+
     private fun formLayout(vararg views: View): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
             views.forEach { addView(it) }
             // Enter: sonraki alana geç (son alan "bitti" olur)
-            val editTexts = views.filterIsInstance<EditText>()
+            val editTexts = views.flatMap { collectEditTexts(it) }
             editTexts.zipWithNext { a, b -> a.nextFocusDownId = b.id }
             editTexts.lastOrNull()?.imeOptions = EditorInfo.IME_ACTION_DONE
         }
