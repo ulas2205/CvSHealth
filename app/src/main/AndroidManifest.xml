@@ -49,6 +49,12 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- Bildirim aksiyonları (Alındı/Ertele/Atla/Yoksay) ve widget onay kutusu -->
+        <receiver
+            android:name=".receiver.IntakeActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <!-- Açılış sonrası alarm + widget yeniden kurulumu -->
         <receiver
             android:name=".receiver.BootReceiver"

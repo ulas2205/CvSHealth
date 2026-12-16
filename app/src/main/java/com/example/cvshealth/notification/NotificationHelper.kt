@@ -14,6 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.example.cvshealth.MainActivity
 import com.example.cvshealth.data.AppSettings
 import com.example.cvshealth.data.IntakeLog
+import com.example.cvshealth.data.IntakeStatus
 import com.example.cvshealth.data.Medication
 import com.example.cvshealth.receiver.IntakeActionReceiver
 import com.example.cvshealth.ui.FullScreenAlertActivity
@@ -43,7 +44,8 @@ object NotificationHelper {
             MED_CHANNEL, "İlaç hatırlatmaları", NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "İlaç alma hatırlatıcıları"
-            setSound(medSound, alarmAudioAttributes())
+            // Ses tek kaynaktan: kanal sessiz, alarm sesini RingtonePlayer çalar (çakışma olmasın)
+            setSound(null, null)
             enableVibration(true)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -124,6 +126,12 @@ object NotificationHelper {
 
     fun showIntakeNotification(context: Context, log: IntakeLog, medication: Medication, settings: AppSettings?) {
         if (settings?.notificationsEnabled == false) return
+        // Seçim zaten yapılmışsa (Alındı/Atlandı) uyarıyı yeniden göstermenin anlamı yok
+        if (log.status == IntakeStatus.TAKEN || log.status == IntakeStatus.SKIPPED) {
+            cancelIntakeNotification(context, log.id)
+            RingtonePlayer.stop()
+            return
+        }
         val notifId = intakeNotificationId(log.id)
         val fullScreenPi = fullScreenIntent(context, log, medication, settings)
         val doseText = buildString {
@@ -168,6 +176,8 @@ object NotificationHelper {
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS yoksa sessizce geç
         }
+        // Tek ses kaynağı: kanal sessiz; alarm zil sesini burada başlat (önceki her zaman durdurulur)
+        RingtonePlayer.start(context.applicationContext, settings?.soundUri ?: "")
     }
 
     fun showMeasurementNotification(context: Context, reminderId: Long, metricTypeName: String, label: String) {

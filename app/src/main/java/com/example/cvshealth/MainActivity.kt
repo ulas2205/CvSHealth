@@ -779,30 +779,54 @@ class MainActivity : AppCompatActivity() {
             pickTime(timeInput.text.toString()) { timeInput.setText(it) }
         }
 
-        val container = formLayout(
-            labeledField("İlaç adı", name),
-            labeledField("Doz (örn. 1)", dose),
-            labeledField("En az stok (isteğe bağlı)", minStock),
-            labeledField("En çok stok (isteğe bağlı)", maxStock),
-            labeledField(if (isNew) "Başlangıç stoğu (isteğe bağlı)" else "Güncel stok", stock),
-            labeledField("Saat (HH:mm)", timeInput)
-        )
+        val container = if (isNew) {
+            formLayout(
+                labeledField("İlaç adı", name),
+                labeledField("Doz (örn. 1)", dose),
+                labeledField("En az stok (isteğe bağlı)", minStock),
+                labeledField("En çok stok (isteğe bağlı)", maxStock),
+                labeledField("Başlangıç stoğu (isteğe bağlı)", stock),
+                labeledField("İlk doz saati (HH:mm)", timeInput)
+            )
+        } else {
+            formLayout(
+                labeledField("İlaç adı", name),
+                labeledField("Doz (örn. 1)", dose),
+                labeledField("En az stok (isteğe bağlı)", minStock),
+                labeledField("En çok stok (isteğe bağlı)", maxStock),
+                labeledField("Güncel stok", stock)
+            )
+        }
         if (isNew) {
             // Saat alanı zaten formda; ayrıca başlık gerekmiyor
         } else {
-            container.addView(text("Kayıtlı saatler", 16f, bold = true))
+            container.addView(text("Kayıtlı dozlar", 16f, bold = true))
             val scheduleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             container.addView(scheduleBox)
             fun renderSchedules(list: List<Schedule>) {
                 scheduleBox.removeAllViews()
-                if (list.isEmpty()) scheduleBox.addView(text("Kayıtlı saat yok.", 13f))
+                if (list.isEmpty()) scheduleBox.addView(text("Kayıtlı doz yok.", 13f))
                 list.forEach { sch ->
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                     }
-                    row.addView(text("${sch.timeHhmm} — doz ${fmtNum(sch.doseAmount)}", 14f).apply {
+                    // Satıra dokununca saat düzenlenir (✎), yanındaki Sil kaldırır
+                    row.addView(text("${sch.timeHhmm} — doz ${fmtNum(sch.doseAmount)}  ✎", 14f).apply {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setOnClickListener {
+                            pickTime(sch.timeHhmm) { picked ->
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    db.scheduleDao().update(sch.copy(timeHhmm = picked))
+                                    AlarmScheduler.scheduleAll(this@MainActivity)
+                                    val all = db.scheduleDao().observeByMedication(existing.id).first()
+                                    withContext(Dispatchers.Main) {
+                                        renderSchedules(all)
+                                        toast("Doz saati güncellendi: $picked")
+                                    }
+                                }
+                            }
+                        }
                     })
                     row.addView(button("Sil") {
                         lifecycleScope.launch(Dispatchers.IO) {
@@ -811,7 +835,7 @@ class MainActivity : AppCompatActivity() {
                             val remaining = db.scheduleDao().observeByMedication(existing.id).first()
                             withContext(Dispatchers.Main) {
                                 renderSchedules(remaining)
-                                toast("Saat silindi")
+                                toast("Doz silindi")
                             }
                         }
                     })
@@ -819,26 +843,27 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             renderSchedules(schedulesByMed[existing.id].orEmpty())
-            container.addView(text("Yeni saat ekle", 14f, bold = true))
-            container.addView(button("Saati Ekle") {
-                val hhmm = timeInput.text.toString().trim()
-                if (!timeRegex.matches(hhmm)) { toast("Saat HH:mm biçiminde olmalı"); return@button }
-                // Her saat bir dozdur: ilacın doz miktarı kadar stoktan düşer
-                val doseForSchedule = parseNum(dose.text.toString()).let { if (it > 0.0) it else 1.0 }
-                lifecycleScope.launch(Dispatchers.IO) {
-                    db.scheduleDao().insert(
-                        Schedule(
-                            medicationId = existing.id,
-                            doseAmount = doseForSchedule,
-                            timeHhmm = hhmm,
-                            startDate = startOfDay(System.currentTimeMillis())
+            container.addView(text("Yeni doz ekle", 14f, bold = true))
+            container.addView(button("Doz Ekle") {
+                // Önce saat seçilir; seçim onaylanmadan hiçbir şey kaydedilmez
+                pickTime(timeInput.text.toString()) { picked ->
+                    // Her doz: ilacın doz miktarı kadar stoktan düşer
+                    val doseForSchedule = parseNum(dose.text.toString()).let { if (it > 0.0) it else 1.0 }
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        db.scheduleDao().insert(
+                            Schedule(
+                                medicationId = existing.id,
+                                doseAmount = doseForSchedule,
+                                timeHhmm = picked,
+                                startDate = startOfDay(System.currentTimeMillis())
+                            )
                         )
-                    )
-                    AlarmScheduler.scheduleAll(this@MainActivity)
-                    val all = db.scheduleDao().observeByMedication(existing.id).first()
-                    withContext(Dispatchers.Main) {
-                        renderSchedules(all)
-                        toast("Saat eklendi")
+                        AlarmScheduler.scheduleAll(this@MainActivity)
+                        val all = db.scheduleDao().observeByMedication(existing.id).first()
+                        withContext(Dispatchers.Main) {
+                            renderSchedules(all)
+                            toast("Doz eklendi: $picked")
+                        }
                     }
                 }
             })
@@ -979,7 +1004,9 @@ class MainActivity : AppCompatActivity() {
             IntakeStatus.SNOOZED -> "Ertelendi" to Color.rgb(0xEF, 0x6C, 0x00)
             IntakeStatus.SKIPPED -> "Atlandı" to Color.GRAY
             IntakeStatus.MISSED ->
-                if (log.plannedAt < now) "Kaçırıldı" to Color.RED else "Bekliyor" to Color.BLACK
+                // Alarm yeni çaldıysa "Bekliyor"; 30 dk sonra hâlâ işlem yoksa "Kaçırıldı"
+                if (log.plannedAt < now - 30 * 60_000L) "Kaçırıldı" to Color.RED
+                else "Bekliyor" to Color.BLACK
         }
     }
 
