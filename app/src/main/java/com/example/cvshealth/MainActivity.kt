@@ -763,17 +763,22 @@ class MainActivity : AppCompatActivity() {
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { stock.setText(fmtNum(it.currentStock)) }
-        val timeInput = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
-        timeInput.setText("08:00")
         // Saat alanı: dokununca seçim diyaloğu açılır (elle yazı yerine).
         // Odaklanamaz alan kalıbı: ilk dokunuş doğrudan tıklama olarak işlenir.
-        timeInput.keyListener = null
-        timeInput.isFocusable = false
-        timeInput.isFocusableInTouchMode = false
-        timeInput.isCursorVisible = false
-        timeInput.setOnClickListener {
-            pickTime(timeInput.text.toString()) { timeInput.setText(it) }
+        fun bindTimeField(field: EditText, initial: String) {
+            field.setText(initial)
+            field.keyListener = null
+            field.isFocusable = false
+            field.isFocusableInTouchMode = false
+            field.isCursorVisible = false
+            field.setOnClickListener {
+                pickTime(field.text.toString()) { field.setText(it) }
+            }
         }
+        val timeInput = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
+        bindTimeField(timeInput, "08:00")
+        val timeInput2 = editText("2. doz saati (isteğe bağlı)", InputType.TYPE_CLASS_DATETIME)
+        bindTimeField(timeInput2, "")
 
         // Tekrar türü: her gün / haftalık (gün seçimi) / X günde bir
         val repeatTypes = listOf(RepeatType.DAILY, RepeatType.WEEKLY, RepeatType.INTERVAL)
@@ -840,6 +845,7 @@ class MainActivity : AppCompatActivity() {
                 labeledField("En az stok (isteğe bağlı)", minStock),
                 labeledField("Başlangıç stoğu (isteğe bağlı)", stock),
                 labeledField("İlk doz saati (HH:mm)", timeInput),
+                labeledField("2. doz saati (isteğe bağlı)", timeInput2),
                 repeatLabel, repeatSpinner, dayRow, intervalHolder
             )
         } else {
@@ -936,6 +942,11 @@ class MainActivity : AppCompatActivity() {
                 if (medName.isBlank()) { toast("İlaç adı gerekli"); return@setPositiveButton }
                 val hhmm = timeInput.text.toString().trim()
                 if (isNew && !timeRegex.matches(hhmm)) { toast("Saat HH:mm biçiminde olmalı"); return@setPositiveButton }
+                val hhmm2 = timeInput2.text.toString().trim()
+                if (hhmm2.isNotEmpty()) {
+                    if (!timeRegex.matches(hhmm2)) { toast("2. doz saati HH:mm biçiminde olmalı"); return@setPositiveButton }
+                    if (hhmm2 == hhmm) { toast("2. doz 1. dozla aynı saatte olamaz"); return@setPositiveButton }
+                }
                 val now = System.currentTimeMillis()
                 val newMin = parseNum(minStock.text.toString())
                 val newStock = parseNum(stock.text.toString())
@@ -955,10 +966,11 @@ class MainActivity : AppCompatActivity() {
                                 StockMove(medicationId = id, changeAmount = newStock, reason = StockMoveReason.OPENING, createdAt = now)
                             )
                         }
+                        val doseVal = parseNum(doseText).let { if (it > 0.0) it else 1.0 }
                         db.scheduleDao().insert(
                             Schedule(
                                 medicationId = id,
-                                doseAmount = parseNum(doseText).let { if (it > 0.0) it else 1.0 },
+                                doseAmount = doseVal,
                                 timeHhmm = hhmm,
                                 repeatType = repeat.first,
                                 daysOfWeek = repeat.second,
@@ -966,6 +978,20 @@ class MainActivity : AppCompatActivity() {
                                 startDate = startOfDay(now)
                             )
                         )
+                        // 2. doz girildiyse aynı tekrar ayarıyla ikinci program
+                        if (hhmm2.isNotEmpty()) {
+                            db.scheduleDao().insert(
+                                Schedule(
+                                    medicationId = id,
+                                    doseAmount = doseVal,
+                                    timeHhmm = hhmm2,
+                                    repeatType = repeat.first,
+                                    daysOfWeek = repeat.second,
+                                    intervalDays = repeat.third,
+                                    startDate = startOfDay(now)
+                                )
+                            )
+                        }
                     } else {
                         val delta = newStock - existing.currentStock
                         db.medicationDao().update(
