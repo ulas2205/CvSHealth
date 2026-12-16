@@ -44,8 +44,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import com.example.cvshealth.data.AppSettings
 import com.example.cvshealth.data.CvSHealthDatabase
 import com.example.cvshealth.data.IntakeLog
@@ -75,9 +73,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-val TextInputLayout.editText: TextInputEditText
-    get() = (getChildAt(0) as? TextInputEditText) ?: error("TextInputLayout must contain exactly one TextInputEditText")
-
 class MainActivity : AppCompatActivity() {
 
     companion object {
@@ -104,7 +99,6 @@ class MainActivity : AppCompatActivity() {
     private var selectedMetric: MetricType = MetricType.GLUCOSE
     private var metricsListBox: LinearLayout? = null
     private lateinit var valueInputRef: EditText
-    private lateinit var valueInputTilRef: TextInputLayout
 
     /** Bir su bardağı = 200 mL (standart su bardağı / NHS 200 ml tumbler ölçüsü). */
     private val glassMl = 200.0
@@ -335,9 +329,9 @@ class MainActivity : AppCompatActivity() {
                         UiType.WATER -> MetricType.WATER
                         UiType.WEIGHT -> MetricType.WEIGHT
                     }
-                    if (::valueInputRef.isInitialized && ::valueInputTilRef.isInitialized) {
+                    if (::valueInputRef.isInitialized && ::valueInputRef.isInitialized) {
                         valueInputRef.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
-                        valueInputTilRef.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
+                        valueInputRef.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
                         applyMetricValueState()
                     }
                     bpRowRef?.visibility = if (selectedUi == UiType.BP) View.VISIBLE else View.GONE
@@ -349,41 +343,38 @@ class MainActivity : AppCompatActivity() {
         root.addView(spinner)
 
         // Tansiyon tek başlık: B.Tansiyon ve K.Tansiyon yan yana girilir
-        val (bpBInputTil, bpBInput) = editText(
+        val bpBInput = editText(
             "B.Tansiyon (Sistolik)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
-        bpBInputTil.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        val (bpKInputTil, bpKInput) = editText(
+        bpBInput.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val bpKInput = editText(
             "K.Tansiyon (Diastolik)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
-        bpKInputTil.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        bpKInput.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { marginStart = dp(8) }
         val bpRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = if (selectedUi == UiType.BP) View.VISIBLE else View.GONE
-            addView(bpBInputTil)
-            addView(bpKInputTil)
+            addView(bpBInput)
+            addView(bpKInput)
         }
         bpRowRef = bpRow
         root.addView(bpRow)
 
-        val (valueInputTil, valueInput) = editText(
+        val valueInput = editText(
             if (selectedMetric == MetricType.WATER) "Bardak sayısı (örn. 2)" else "Değer",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         valueInputRef = valueInput
-        valueInputTilRef = valueInputTil
-        valueInputTil.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
+        valueInput.visibility = if (selectedUi == UiType.BP) View.GONE else View.VISIBLE
 
-        // Hint yalnızca TextInputLayout'a yazılır; iç EditText'e hint yazımı çift çizime
-        // (üst üste yazı bindirmesi) yol açıyordu.
         applyMetricValueState()
 
-        val (noteInputTil, noteInput) = editText("Not (isteğe bağlı)")
-        root.addView(valueInputTil)
-        root.addView(noteInputTil)
+        val noteInput = editText("Not (isteğe bağlı)")
+        root.addView(valueInput)
+        root.addView(noteInput)
         root.addView(button("Ölçümü Kaydet", primary = true) {
             if (selectedUi == UiType.BP) {
                 val bValue = bpBInput.text.toString().replace(",", ".").toDoubleOrNull()
@@ -452,11 +443,11 @@ class MainActivity : AppCompatActivity() {
      * kilitlidir: dokununca aç/tok diyalogu açılır, seçim yapılmadan yazı girilemez.
      */
     private fun applyMetricValueState() {
-        if (!::valueInputRef.isInitialized || !::valueInputTilRef.isInitialized) return
+        if (!::valueInputRef.isInitialized || !::valueInputRef.isInitialized) return
         if (selectedMetric == MetricType.GLUCOSE) {
             glucoseMealState = null
             valueInputRef.setText("")
-            valueInputTilRef.hint = "Değer (önce Aç/Tok seçin)"
+            valueInputRef.hint = "Değer (önce Aç/Tok seçin)"
             valueInputRef.keyListener = null
             // Dokunuş doğrudan diyalogu açar; alan odaklanıp klavye açmaz (çift dokunuş gerekmez).
             valueInputRef.setOnTouchListener { _, ev ->
@@ -469,7 +460,7 @@ class MainActivity : AppCompatActivity() {
             glucoseMealState = null
             valueInputRef.setOnTouchListener(null)
             valueInputRef.keyListener = DigitsKeyListener.getInstance(true, true)
-            valueInputTilRef.hint = if (selectedMetric == MetricType.WATER) "Bardak sayısı (örn. 2)" else "Değer"
+            valueInputRef.hint = if (selectedMetric == MetricType.WATER) "Bardak sayısı (örn. 2)" else "Değer"
         }
     }
 
@@ -488,7 +479,7 @@ class MainActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 glucoseMealState = s
-                valueInputTilRef.hint = "Değer ($s)"
+                valueInputRef.hint = "Değer ($s)"
                 valueInputRef.setOnTouchListener(null)
                 valueInputRef.keyListener = DigitsKeyListener.getInstance(true, true)
                 valueInputRef.requestFocus()
@@ -622,15 +613,15 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(fsSwitch)
 
-        val (snoozeInputTil, snoozeInput) = editText("Erteleme (dk)", InputType.TYPE_CLASS_NUMBER)
+        val snoozeInput = editText("Erteleme (dk)", InputType.TYPE_CLASS_NUMBER)
         snoozeInput.setText(current.snoozeMinutes.toString())
-        root.addView(snoozeInputTil)
+        root.addView(snoozeInput)
         root.addView(button("Erteleme süresini kaydet") {
             val v = snoozeInput.text.toString().toIntOrNull()
             if (v == null || v !in 1..240) toast("1-240 arası dakika gir") else saveSettings(current.copy(snoozeMinutes = v))
         })
 
-        val (waterInputTil, waterInput) = editText(
+        val waterInput = editText(
             "Günlük su hedefi (bardak)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
@@ -639,7 +630,7 @@ class MainActivity : AppCompatActivity() {
             if (glasses == glasses.toLong().toDouble()) glasses.toLong().toString()
             else glasses.toString()
         )
-        root.addView(waterInputTil)
+        root.addView(waterInput)
         val waterPreview = text("", 13f, color = Color.GRAY)
         root.addView(waterPreview)
         waterInput.addTextChangedListener(object : TextWatcher {
@@ -743,34 +734,34 @@ class MainActivity : AppCompatActivity() {
         fun parseNum(s: String): Double = s.replace(",", ".").toDoubleOrNull() ?: 0.0
         val timeRegex = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
 
-        val (nameTil, name) = editText("İlaç adı")
+        val name = editText("İlaç adı")
         existing?.let { name.setText(it.name) }
-        val (doseTil, dose) = editText(
+        val dose = editText(
             "Doz (örn. 1)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { if (it.dose.isNotBlank()) dose.setText(it.dose) }
-        val (minStockTil, minStock) = editText(
+        val minStock = editText(
             "En az stok (isteğe bağlı)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { minStock.setText(fmtNum(it.minStock)) }
-        val (maxStockTil, maxStock) = editText(
+        val maxStock = editText(
             "En çok stok (isteğe bağlı)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { maxStock.setText(fmtNum(it.maxStock)) }
-        val (stockTil, stock) = editText(
+        val stock = editText(
             if (isNew) "Başlangıç stoğu (isteğe bağlı)" else "Güncel stok",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { stock.setText(fmtNum(it.currentStock)) }
-        val (timeTil, timeInput) = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
+        val timeInput = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
         timeInput.setText("08:00")
 
-        val container = formLayout(nameTil, doseTil, minStockTil, maxStockTil, stockTil, timeTil)
+        val container = formLayout(name, dose, minStock, maxStock, stock, timeInput)
         if (isNew) {
-            // timeTil zaten formda; başlık olarak saat alanı yeterli
+            // Saat alanı zaten formda; ayrıca başlık gerekmiyor
         } else {
             container.addView(text("Kayıtlı saatler", 16f, bold = true))
             val schedules = schedulesByMed[existing.id].orEmpty()
@@ -895,11 +886,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTimeDialog(current: String, onPick: (String) -> Unit) {
-        val (inputTil, input) = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
+        val input = editText("Saat (HH:mm)", InputType.TYPE_CLASS_DATETIME)
         input.setText(current)
         AlertDialog.Builder(this)
             .setTitle("Hatırlatma saati")
-            .setView(formLayout(inputTil))
+            .setView(formLayout(input))
             .setPositiveButton("Kaydet") { _, _ ->
                 val v = input.text.toString().trim()
                 if (Regex("""^([01]\d|2[0-3]):[0-5]\d$""").matches(v)) onPick(v) else toast("HH:mm biçimi gerekli")
@@ -1007,25 +998,23 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { onClick() }
         }
 
-    private fun editText(hint: String, inputType: Int = InputType.TYPE_CLASS_TEXT): Pair<TextInputLayout, TextInputEditText> {
-        val til = TextInputLayout(this).apply {
-            setHint(hint)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(4); bottomMargin = dp(4) }
-        }
-        val tiet = TextInputEditText(this).apply {
+    /**
+     * Düz EditText: hint yer tutucu olarak yazılır, yüzen etiket yoktur. Böylece etiketin
+     * girilen yazıyla üst üste binmesi yapısal olarak imkansızdır.
+     */
+    private fun editText(hint: String, inputType: Int = InputType.TYPE_CLASS_TEXT): EditText =
+        EditText(this).apply {
+            this.hint = hint
             this.inputType = inputType
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_NEXT
+            textSize = 16f
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             id = View.generateViewId()
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { topMargin = dp(6); bottomMargin = dp(6) }
         }
-        til.addView(tiet)
-        return til to tiet
-    }
 
     private fun formLayout(vararg views: View): LinearLayout =
         LinearLayout(this).apply {
@@ -1033,7 +1022,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(8), dp(16), dp(8))
             views.forEach { addView(it) }
             // Enter: sonraki alana geç (son alan "bitti" olur)
-            val editTexts = views.mapNotNull { (it as? TextInputLayout)?.getChildAt(0) as? TextInputEditText }
+            val editTexts = views.filterIsInstance<EditText>()
             editTexts.zipWithNext { a, b -> a.nextFocusDownId = b.id }
             editTexts.lastOrNull()?.imeOptions = EditorInfo.IME_ACTION_DONE
         }
