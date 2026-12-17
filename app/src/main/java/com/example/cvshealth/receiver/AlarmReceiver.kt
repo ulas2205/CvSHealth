@@ -11,6 +11,7 @@ import com.example.cvshealth.notification.AlarmExtras
 import com.example.cvshealth.notification.AlarmScheduler
 import com.example.cvshealth.notification.NotificationHelper
 import com.example.cvshealth.notification.ScheduleCalculator
+import com.example.cvshealth.ui.FullScreenAlertActivity
 import com.example.cvshealth.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +95,24 @@ class AlarmReceiver : BroadcastReceiver() {
         NotificationHelper.showIntakeNotification(context, savedLog, medication, settings)
         WidgetUpdater.updateAll(context)
 
+        // Tam ekran uyarıyı doğrudan başlat: setFullScreenIntent modern Android
+        // sürümlerinde (targetSdk 36) güvenilmez olabiliyor, bu yüzden alarmin
+        // anında Activity'yi kendimiz açarak kilit ekranında da görünmesini sağlıyoruz.
+        if (settings?.fullScreenAlert != false) {
+            val alertIntent = Intent(context, FullScreenAlertActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AlarmExtras.KEY_LOG_ID, savedLog.id)
+                putExtra(AlarmExtras.KEY_SCHEDULE_ID, savedLog.scheduleId)
+                putExtra(AlarmExtras.KEY_MEDICATION_ID, savedLog.medicationId)
+                putExtra(AlarmExtras.KEY_PLANNED_AT, savedLog.plannedAt)
+                putExtra(AlarmExtras.KEY_DOSE_AMOUNT, savedLog.amountUsed)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_NAME, medication.name)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_DOSE, medication.dose)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_UNIT, medication.unit)
+            }
+            context.startActivity(alertIntent)
+        }
+
         // Sonraki alımı kur
         val schedule = db.scheduleDao().getById(scheduleId) ?: return
         val next = ScheduleCalculator.nextOccurrence(
@@ -111,6 +130,20 @@ class AlarmReceiver : BroadcastReceiver() {
         val medication = db.medicationDao().getById(log.medicationId) ?: return
         val settings = db.settingsDao().get()
         NotificationHelper.showIntakeNotification(context, log, medication, settings)
+        if (settings?.fullScreenAlert != false) {
+            val alertIntent = Intent(context, FullScreenAlertActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(AlarmExtras.KEY_LOG_ID, log.id)
+                putExtra(AlarmExtras.KEY_SCHEDULE_ID, log.scheduleId)
+                putExtra(AlarmExtras.KEY_MEDICATION_ID, log.medicationId)
+                putExtra(AlarmExtras.KEY_PLANNED_AT, log.plannedAt)
+                putExtra(AlarmExtras.KEY_DOSE_AMOUNT, log.amountUsed)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_NAME, medication.name)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_DOSE, medication.dose)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_UNIT, medication.unit)
+            }
+            context.startActivity(alertIntent)
+        }
     }
 
     /** 12:01 kontrolü: bugün öğlene kadar su kaydı yoksa tavsiye bildirimi göster, ertesi güne kur. */

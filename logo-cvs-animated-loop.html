@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CvS Creative Solutions — Sıralı Animasyonlu Logo</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000000;
+    color: #FFFFFF;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 16px;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 12px;
+    padding: 6px 14px;
+    border: 1px solid #7BF0F7;
+    border-radius: 999px;
+    color: #7BF0F7;
+    margin-bottom: 24px;
+    letter-spacing: 0.5px;
+  }
+  h1 {
+    font-size: 24px;
+    margin-bottom: 8px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: #FFFFFF;
+  }
+  .subtitle {
+    font-size: 14px;
+    color: #94A3B8;
+    margin-bottom: 32px;
+    text-align: center;
+  }
+  .stage {
+    width: 100%;
+    max-width: 480px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  svg {
+    width: 100%;
+    max-width: 460px;
+    height: auto;
+    display: block;
+  }
+  /* Sıralı döngü: toplam 10 saniye */
+  /* 0-50%: CvS kendi etrafında dönar */
+  /* 50-100%: Creative Solutions soldan sağa geçer */
+  .spin-cvs {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+    animation: spinCvs 10s linear infinite;
+  }
+  .move-sub {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+    animation: slideLR 10s linear infinite;
+  }
+
+  @keyframes spinCvs {
+    0%   { transform: rotate(0deg); opacity: 0; }
+    15%  { transform: rotate(0deg); opacity: 1; }
+    45%  { transform: rotate(360deg); opacity: 1; }
+    50%  { transform: rotate(360deg); opacity: 0; }
+    100% { transform: rotate(0deg); opacity: 0; }
+  }
+
+  @keyframes slideLR {
+    0%   { transform: translateX(-220px); opacity: 0; }
+    50%  { transform: translateX(-220px); opacity: 0; }
+    65%  { transform: translateX(-220px); opacity: 1; }
+    95%  { transform: translateX(220px); opacity: 1; }
+    100% { transform: translateX(220px); opacity: 0; }
+  }
+
+  .caption {
+    font-size: 13px;
+    color: #7BF0F7;
+    text-align: center;
+    margin-top: 20px;
+  }
+</style>
+</head>
+<body>
+
+  <span class="badge">CvS Software · Sıralı Döngü Animasyonu</span>
+
+  <h1>CvS Creative Solutions</h1>
+  <div class="subtitle">Önce “CvS” kendi etrafında dönar, bitiminde “Creative Solutions” soldan sağa geçer, sonra baştan başlar</div>
+
+  <div class="stage">
+    <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+      <!-- Siyah zemin -->
+      <rect width="1024" height="1024" fill="#000000"/>
+      <!-- Beyaz kenar çerçeve -->
+      <rect x="24" y="24" width="976" height="976" fill="none" stroke="#FFFFFF" stroke-width="14" rx="64"/>
+      <!-- Siyah daire, ince beyaz kenar çizgisi -->
+      <circle cx="512" cy="490" r="230" fill="#000000" stroke="#FFFFFF" stroke-width="6"/>
+
+      <!-- CvS: ilk yarım döngü, kendi etrafında dönar -->
+      <g class="spin-cvs">
+        <text x="512" y="480" font-family="Arial, Helvetica, sans-serif" font-size="190" font-weight="900" fill="#FFFFFF" text-anchor="middle" letter-spacing="-10">CvS</text>
+      </g>
+
+      <!-- Creative Solutions: ikinci yarım döngü, soldan sağa -->
+      <g class="move-sub">
+        <text x="512" y="575" font-family="Arial, Helvetica, sans-serif" font-size="40" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="4">Creative Solutions</text>
+      </g>
+    </svg>
+
+    <p class="caption">Siyah zemin • beyaz kenar çerçeve • sıralı döngü: CvS → Creative Solutions → baştan</p>
+  </div>
+
+</body>
+</html>

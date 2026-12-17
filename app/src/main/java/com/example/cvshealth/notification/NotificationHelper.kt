@@ -133,49 +133,53 @@ object NotificationHelper {
             return
         }
         val notifId = intakeNotificationId(log.id)
-        val fullScreenPi = fullScreenIntent(context, log, medication, settings)
-        val doseText = buildString {
-            append(medication.dose)
-            if (medication.unit.isNotBlank()) append(" ").append(medication.unit)
-        }
-        val title = "İlaç zamanı: ${medication.name}"
-        val text = if (doseText.isNotBlank()) doseText else "İlacınızı alma vakti geldi"
 
-        val builder = NotificationCompat.Builder(context, MED_CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setContentIntent(fullScreenPi)
-            .addAction(
-                android.R.drawable.ic_input_add, "Alındı",
-                actionPendingIntent(context, actionIntent(context, ACTION_TAKEN, log), notifId * 10 + 1)
-            )
-            .addAction(
-                android.R.drawable.ic_menu_recent_history, "Ertele",
-                actionPendingIntent(context, actionIntent(context, ACTION_SNOOZE, log), notifId * 10 + 2)
-            )
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel, "Atla",
-                actionPendingIntent(context, actionIntent(context, ACTION_SKIP, log), notifId * 10 + 3)
-            )
-            .addAction(
-                android.R.drawable.ic_delete, "Yoksay",
-                actionPendingIntent(context, actionIntent(context, ACTION_IGNORE, log), notifId * 10 + 4)
-            )
-        if (settings?.fullScreenAlert != false) {
-            builder.setFullScreenIntent(fullScreenPi, true)
+        // Tam ekran uyarı etkinse bildirim çubuğunda ayrı bildirim gösterilmez;
+        // AlarmReceiver doğrudan FullScreenAlertActivity'yi başlatır. Sadece
+        // normal bildirim istendiğinde çubuğa bildirim düşürülür.
+        if (settings?.fullScreenAlert == false) {
+            val fullScreenPi = fullScreenIntent(context, log, medication, settings)
+            val doseText = buildString {
+                append(medication.dose)
+                if (medication.unit.isNotBlank()) append(" ").append(medication.unit)
+            }
+            val title = "İlaç zamanı: ${medication.name}"
+            val text = if (doseText.isNotBlank()) doseText else "İlacınızı alma vakti geldi"
+
+            val builder = NotificationCompat.Builder(context, MED_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(fullScreenPi)
+                .addAction(
+                    android.R.drawable.ic_input_add, "Alındı",
+                    actionPendingIntent(context, actionIntent(context, ACTION_TAKEN, log), notifId * 10 + 1)
+                )
+                .addAction(
+                    android.R.drawable.ic_menu_recent_history, "Ertele",
+                    actionPendingIntent(context, actionIntent(context, ACTION_SNOOZE, log), notifId * 10 + 2)
+                )
+                .addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel, "Atla",
+                    actionPendingIntent(context, actionIntent(context, ACTION_SKIP, log), notifId * 10 + 3)
+                )
+                .addAction(
+                    android.R.drawable.ic_delete, "Yoksay",
+                    actionPendingIntent(context, actionIntent(context, ACTION_IGNORE, log), notifId * 10 + 4)
+                )
+            try {
+                NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            } catch (_: SecurityException) {
+                // POST_NOTIFICATIONS yoksa sessizce geç
+            }
         }
-        try {
-            NotificationManagerCompat.from(context).notify(notifId, builder.build())
-        } catch (_: SecurityException) {
-            // POST_NOTIFICATIONS yoksa sessizce geç
-        }
+
         // Tek ses kaynağı: kanal sessiz; alarm zil sesini burada başlat (önceki her zaman durdurulur)
         RingtonePlayer.start(context.applicationContext, settings?.soundUri ?: "")
     }
