@@ -6,6 +6,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Bildirimler (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Acil durum: rehberden kişi seçme -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Acil durum: konum -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Acil durum: konumlu SMS gönderme -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Acil durum: 112 arama -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Acil durum: hoparlör/mikrofon sesi kontrolü -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Adım sayacı sensörü (yerel, Google Fit API'si olmadan) -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- Titreşim, kilit ekranı/ekran uyandırma -->
@@ -131,6 +142,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/daily_meds_widget_info" />
+        </receiver>
+
+        <!-- Ana ekran widget'ı: Acil Durum (kırmızı buton) -->
+        <receiver
+            android:name=".widget.EmergencyWidgetProvider"
+            android:exported="true"
+            android:label="Acil Durum">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/emergency_widget_info" />
         </receiver>
 
         <!-- PDF/Excel rapor paylaşımı -->

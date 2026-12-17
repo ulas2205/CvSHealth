@@ -3,9 +3,11 @@ package com.example.cvshealth
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -14,8 +16,18 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.media.RingtoneManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
+import android.provider.ContactsContract
+import android.telephony.SmsManager
+import androidx.activity.result.ActivityResultLauncher
 import android.text.Editable
 import android.text.InputType
 import android.text.method.DigitsKeyListener
@@ -74,6 +86,7 @@ import com.example.cvshealth.notification.AlarmScheduler
 import com.example.cvshealth.notification.NotificationHelper
 import com.example.cvshealth.report.ReportGenerator
 import com.example.cvshealth.service.HomeWatchService
+import com.example.cvshealth.widget.EmergencyWidgetProvider
 import com.example.cvshealth.widget.StepCounterWidgetProvider
 import com.example.cvshealth.widget.WidgetUpdater
 import com.google.android.material.tabs.TabLayout
@@ -91,6 +104,14 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_OPEN_METRIC = "open_metric"
         const val EXTRA_OPEN_STOCK = "open_stock"
+        const val EXTRA_OPEN_EMERGENCY = "open_emergency"
+
+        // Talep kodları
+        private const val REQ_CONTACTS = 2001
+        private const val REQ_LOCATION = 2002
+        private const val REQ_SMS = 2003
+        private const val REQ_CALL = 2004
+        private const val REQ_AUDIO = 2005
     }
 
     private val db by lazy { CvSHealthDatabase.getInstance(this) }
@@ -128,6 +149,25 @@ class MainActivity : AppCompatActivity() {
     private var references: Map<MetricType, ReferenceValue?> = emptyMap()
     private var targets: Map<MetricType, Target?> = emptyMap()
     private var reminders: List<MeasurementReminder> = emptyList()
+
+    // ------------------------------------------------------------------
+    // Acil durum
+    // ------------------------------------------------------------------
+    /** 3 acil kişi: isim + telefon (SharedPreferences'te saklanır). */
+    private data class EmergencyContact(val name: String, val phone: String)
+    private val PREFS_EMERGENCY = "cvshealth_emergency"
+    private val KEY_EMERGENCY_CONTACTS = "emergency_contacts"
+
+    /** Seçili rehber kişisinin hangi slota geleceği (0, 1 veya 2). */
+    private var pendingContactSlot = -1
+
+    /** Konum alıcı dinleyici. */
+    private var locationListener: LocationListener? = null
+    /** Acil durum konum SMS'i zaten gönderilmiş mi (tekrar engellemek için). */
+    private var locationSmsSent = false
+    private var locationManager: LocationManager? = null
+    /** Ses yöneticisi (hoparlör/mikrofon). */
+    private var audioManager: AudioManager? = null
 
     private var selectedMetric: MetricType = MetricType.GLUCOSE
     private var metricsListBox: LinearLayout? = null
@@ -175,6 +215,34 @@ class MainActivity : AppCompatActivity() {
         uri?.let { backupDatabaseTo(it) }
     }
 
+    // Rehber seçici sonucu (acil kişi seçimi)
+    private val contactPickerLauncher: ActivityResultLauncher<Intent> = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && pendingContactSlot >= 0) {
+            val data = result.data ?: run {
+                toast("Kişi seçilemedi")
+                return@registerForActivityResult
+            }
+            val contactUri = data.data
+            if (contactUri == null) {
+                toast("Kişi seçilemedi")
+                return@registerForActivityResult
+            }
+            val name = readContactName(contactUri)
+            val phone = readContactPhone(contactUri)
+            if (phone.isBlank()) {
+                toast("Bu kişinin telefon numarası yok")
+                return@registerForActivityResult
+            }
+            saveEmergencyContact(pendingContactSlot, EmergencyContact(name, phone))
+            pendingContactSlot = -1
+            // "Diğer" sekmesini yeniden açarak acil durum bölümünü yenile
+            showTab(3)
+            toast("$name acil kişi olarak kaydedildi")
+        }
+    }
+
     private val restoreLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -199,6 +267,10 @@ class MainActivity : AppCompatActivity() {
             "meds" -> currentTab = 1   // İlaçlarım sekmesi
             "intakes" -> currentTab = 2 // Raporlar sekmesi (Gelecek Alımlar burada)
             else -> Unit
+        }
+        // Acil Durum widget'ı: Diğer sekmesini aç (acil durum bölümü zaten orada)
+        if ("true".equals(intent.getStringExtra(EXTRA_OPEN_EMERGENCY))) {
+            currentTab = 3
         }
 
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -230,6 +302,8 @@ class MainActivity : AppCompatActivity() {
             )
         )
         setContentView(outer)
+
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         ensureHomeWatch()
         refresh()
@@ -992,7 +1066,76 @@ class MainActivity : AppCompatActivity() {
 
     /** Genel Hatırlatıcı: çoklu kayıt; ekleme formu + altta kayıtlı liste. */
     private fun generalReminderSection() {
-        root.addView(sectionTitle("Genel Hatırlatıcı"))
+        // ==================== ACIL DURUM BÖLÜMÜ ====================
+        root.addView(sectionTitle(getString(R.string.emergency_title)))
+        root.addView(text(getString(R.string.emergency_subtitle), 13f, color = Color.GRAY))
+
+        // Acil kontaklar
+        root.addView(text(getString(R.string.emergency_contacts_title), 15f, bold = true))
+        val contactsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(contactsBox)
+
+        val contacts = loadEmergencyContacts()
+        for (slot in 0 until 3) {
+            val c = contacts.getOrNull(slot)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val label = text(
+                if (c != null) "${c.name}" else getString(R.string.emergency_contact_empty),
+                14f, bold = c != null
+            ).apply {
+                setTextColor(if (c != null) Color.BLACK else Color.GRAY)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(label)
+            val phoneText = if (c != null) c.phone else ""
+            val phoneView = text(phoneText, 12f, color = Color.GRAY).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setPadding(dp(8), 0, dp(8), 0)
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, android.R.color.darker_gray))
+            }
+            row.addView(phoneView)
+            val pickButton = button(if (c == null) getString(R.string.emergency_contact_pick) else getString(R.string.emergency_contact_change)) {
+                pendingContactSlot = slot
+                if (ContextCompat.checkSelfPermission(this@MainActivity, android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(
+                        this@MainActivity,
+                        arrayOf(android.Manifest.permission.READ_CONTACTS),
+                        REQ_CONTACTS
+                    )
+                } else {
+                    openContactPicker()
+                }
+            }
+            row.addView(pickButton)
+            contactsBox.addView(row)
+        }
+
+        root.addView(text("", 8f)) // boşluk
+
+        // Kırmızı acil durum butonu
+        val emergencyButton = MaterialButton(this).apply {
+            text = getString(R.string.emergency_button)
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.RED)
+            textSize = 18f
+            setPadding(dp(24), dp(18), dp(24), dp(18))
+            cornerRadius = dp(14)
+            isAllCaps = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16); bottomMargin = dp(8) }
+            setOnClickListener { showEmergencyOptionsDialog() }
+        }
+        root.addView(emergencyButton)
+
+        root.addView(text("", 8f)) // boşluk
+        // ===========================================================
+
         root.addView(text("Metni yaz, zamanı seç (ya da evden ayrılma) ve kaydet. Kayıtlılar altta listelenir.", 13f, color = Color.GRAY))
         val prefs = getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
         val textInput = editText("Hatırlatıcı metni")
@@ -2147,6 +2290,355 @@ class MainActivity : AppCompatActivity() {
 
     private fun formatDateTime(millis: Long): String =
         SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(millis)
+
+    // ==================== ACIL DURUM YARDIMCI METOTLARI ====================
+
+    private fun openContactPicker() {
+        val intent = Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI)
+        contactPickerLauncher.launch(intent)
+    }
+
+    private fun readContactName(uri: Uri): String {
+        val cursor = contentResolver.query(uri, null, null, null, null) ?: return "Bilinmiyor"
+        return cursor.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME)
+                c.getString(idx)
+            } else "Bilinmiyor"
+        }
+    }
+
+    private fun readContactPhone(uri: Uri): String {
+        val contactId = uri.lastPathSegment
+        if (contactId == null) return ""
+        val cursor = contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            null,
+            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+            arrayOf(contactId),
+            null
+        ) ?: return ""
+        return cursor.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                c.getString(idx)
+            } else ""
+        }
+    }
+
+    private fun loadEmergencyContacts(): List<EmergencyContact?> {
+        val prefs = getSharedPreferences(PREFS_EMERGENCY, Context.MODE_PRIVATE)
+        val json = prefs.getString(KEY_EMERGENCY_CONTACTS, "{}")
+        return try {
+            val obj = org.json.JSONObject(json)
+            (0 until 3).map { i ->
+                val entry = obj.optJSONObject(i.toString())
+                if (entry == null) null else EmergencyContact(entry.optString("name", ""), entry.optString("phone", ""))
+            }
+        } catch (_: Exception) {
+            listOf(null, null, null)
+        }
+    }
+
+    private fun saveEmergencyContact(slot: Int, contact: EmergencyContact) {
+        val prefs = getSharedPreferences(PREFS_EMERGENCY, Context.MODE_PRIVATE)
+        val existing = loadEmergencyContacts()
+        val obj = org.json.JSONObject()
+        for (i in 0 until 3) {
+            val c = if (i == slot) contact else existing[i]
+            if (c != null) {
+                obj.put(i.toString(), org.json.JSONObject().apply {
+                    put("name", c.name)
+                    put("phone", c.phone)
+                })
+            }
+        }
+        prefs.edit().putString(KEY_EMERGENCY_CONTACTS, obj.toString()).apply()
+    }
+
+    private fun clearEmergencyContact(slot: Int) {
+        val prefs = getSharedPreferences(PREFS_EMERGENCY, Context.MODE_PRIVATE)
+        val existing = loadEmergencyContacts()
+        val obj = org.json.JSONObject()
+        for (i in 0 until 3) {
+            if (i != slot) {
+                existing[i]?.let {
+                    obj.put(i.toString(), org.json.JSONObject().apply {
+                        put("name", it.name)
+                        put("phone", it.phone)
+                    })
+                }
+            }
+        }
+        prefs.edit().putString(KEY_EMERGENCY_CONTACTS, obj.toString()).apply()
+    }
+
+    private fun showEmergencyOptionsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.emergency_dialog_title))
+            .setItems(
+                arrayOf(getString(R.string.emergency_option_112), getString(R.string.emergency_option_contacts))
+            ) { _, which ->
+                when (which) {
+                    0 -> callEmergency112()
+                    1 -> showCountdownDialog(true) { sendEmergencyLocationSms() }
+                }
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun callEmergency112() {
+        val missing = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(android.Manifest.permission.CALL_PHONE)
+        }
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.MODIFY_AUDIO_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
+        }
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_CALL)
+            return
+        }
+
+        // 5 saniye geri sayım, ardından hoparlör/mikrofon maksimum ve 112 araması
+        showCountdownDialog(checkContacts = false) {
+            // Hoparlör telefonu aç ve sesleri maksimuma çıkar
+            audioManager?.isSpeakerphoneOn = true
+            audioManager?.setStreamVolume(
+                AudioManager.STREAM_VOICE_CALL,
+                audioManager?.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL) ?: 0,
+                0
+            )
+            toast(getString(R.string.emergency_112_calling))
+            val intent = Intent(Intent.ACTION_CALL).setData(Uri.parse("tel:112"))
+            startActivity(intent)
+        }
+    }
+
+    private fun showCountdownDialog(checkContacts: Boolean, onFinish: () -> Unit) {
+        if (checkContacts) {
+            val contacts = loadEmergencyContacts().filterNotNull()
+            if (contacts.isEmpty()) {
+                toast(getString(R.string.emergency_no_contacts))
+                return
+            }
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val countdownText = text("5", 48f, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        container.addView(countdownText)
+        val countdownMsg = text(getString(R.string.emergency_countdown_msg, 5), 13f, color = Color.GRAY).apply {
+            gravity = Gravity.CENTER
+        }
+        container.addView(countdownMsg)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.emergency_countdown_title))
+            .setView(container)
+            .setNegativeButton("Vazgeç") { _, _ -> }
+            .show()
+
+        var seconds = 5
+        val timer = object : CountDownTimer(5000, 1000) {
+            override fun onTick(millisUntilFinished: Long) {
+                seconds--
+                countdownText.text = seconds.toString()
+                countdownMsg.text = getString(R.string.emergency_countdown_msg, seconds)
+            }
+            override fun onFinish() {
+                dialog.dismiss()
+                onFinish()
+            }
+        }
+        timer.start()
+        dialog.setOnDismissListener { timer.cancel() }
+    }
+
+    private fun sendEmergencyLocationSms() {
+        val contacts = loadEmergencyContacts().filterNotNull()
+        if (contacts.isEmpty()) {
+            toast(getString(R.string.emergency_no_contacts))
+            return
+        }
+
+        val missing = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(android.Manifest.permission.SEND_SMS)
+        }
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_SMS)
+            return
+        }
+
+        locationSmsSent = false
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+
+        val fineOk = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseOk = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fineOk && !coarseOk) {
+            toast(getString(R.string.emergency_permission_location))
+            return
+        }
+
+        // Doğru (tam) konum için LocationListener ile bekle: GPS önce, yoksa network
+        locationListener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (locationSmsSent) return
+                locationSmsSent = true
+                stopLocationUpdates()
+                sendSmsWithLocation(location, contacts)
+            }
+            override fun onStatusChanged(provider: String, status: Int, extras: Bundle?) = Unit
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+        }
+
+        var requested = false
+        if (fineOk) {
+            try {
+                locationManager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener!!, Looper.getMainLooper())
+                requested = true
+            } catch (_: Exception) { }
+        }
+        if (!requested && coarseOk) {
+            try {
+                locationManager?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, locationListener!!, Looper.getMainLooper())
+                requested = true
+            } catch (_: Exception) { }
+        }
+
+        // 15 saniye içinde konum alınamazsa son bilinen konumu kullan
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!locationSmsSent) {
+                locationSmsSent = true
+                stopLocationUpdates()
+                val loc = getLastKnownLocation()
+                if (loc != null) {
+                    sendSmsWithLocation(loc, contacts)
+                } else {
+                    toast(getString(R.string.emergency_location_unavailable))
+                }
+            }
+        }, 15000)
+
+        // İlk deneme: son bilinen konum (son 2 dakika içinde ölçülmüşse kabul et)
+        val lastLoc = getLastKnownLocation()
+        if (lastLoc != null && System.currentTimeMillis() - lastLoc.time < 2 * 60 * 1000) {
+            sendSmsWithLocation(lastLoc, contacts)
+            stopLocationUpdates()
+        }
+    }
+
+    private fun stopLocationUpdates() {
+        locationListener?.let { loc ->
+            locationManager?.removeUpdates(loc)
+        }
+        locationListener = null
+    }
+
+    private fun sendSmsWithLocation(location: Location, contacts: List<EmergencyContact>) {
+        if (locationSmsSent) return
+        locationSmsSent = true
+        stopLocationUpdates()
+
+        val mapsLink = "https://maps.google.com/?q=${location.latitude},${location.longitude}"
+        val message = "${getString(R.string.emergency_sms_header)}! ${getString(R.string.emergency_sms_body, mapsLink)}"
+
+        val smsManager = SmsManager.getDefault()
+        var sentCount = 0
+        for (c in contacts) {
+            try {
+                smsManager.sendTextMessage(c.phone, null, message, null, null)
+                sentCount++
+            } catch (_: Exception) {
+                // Bireysel gönderim hatası, diğerlerine devam et
+            }
+        }
+        toast(getString(R.string.emergency_sms_sent, sentCount))
+    }
+
+    private fun getLastKnownLocation(): Location? {
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        var best: Location? = null
+        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            val fineOk = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarseOk = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (fineOk || coarseOk) {
+                val loc = locationManager?.getLastKnownLocation(provider)
+                if (loc != null && (best == null || loc.time > best.time)) {
+                    best = loc
+                }
+            }
+        }
+        return best
+    }
+
+    private fun updateEmergencyWidget() {
+        try {
+            val manager = AppWidgetManager.getInstance(this)
+            val component = ComponentName(this, EmergencyWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            if (ids.isNotEmpty()) {
+                val intent = Intent(this, EmergencyWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                sendBroadcast(intent)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            REQ_CONTACTS -> {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    openContactPicker()
+                } else {
+                    toast(getString(R.string.emergency_permission_contacts))
+                }
+            }
+            REQ_CALL -> {
+                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    callEmergency112()
+                } else {
+                    toast(getString(R.string.emergency_permission_call))
+                }
+            }
+            REQ_SMS -> {
+                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    sendEmergencyLocationSms()
+                } else {
+                    toast(getString(R.string.emergency_permission_sms))
+                }
+            }
+            REQ_LOCATION -> {
+                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    // Konum izni verildi; kullanıcı tekrar butona basmalı
+                    toast(getString(R.string.emergency_permission_location))
+                }
+            }
+            REQ_AUDIO -> {
+                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    callEmergency112()
+                } else {
+                    toast(getString(R.string.emergency_permission_audio))
+                }
+            }
+        }
+    }
+    // ===================================================================
 
     /**
      * Sekmeler arası yatay kaydırma: çocuklar dokunmayı tüketirken bile yatay fırlatmayı

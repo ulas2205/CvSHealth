@@ -11,4 +11,31 @@
     <string name="shortcut_daily_meds_short">Gunluk Ilaclar</string>
     <string name="shortcut_upcoming_intakes_long">Gelecek Alimlar widget ekle</string>
     <string name="shortcut_upcoming_intakes_short">Gelecek Alimlar</string>
+    <!-- Acil durum -->
+    <string name="emergency_title">Acil Durum</string>
+    <string name="emergency_subtitle">Acil durumda yakınlarınıza konumunuzu gönderebilir veya 112\'i arayabilirsiniz.</string>
+    <string name="emergency_contacts_title">Acil Kontakları (3 kişi)</string>
+    <string name="emergency_contact_pick">Kişi Seç</string>
+    <string name="emergency_contact_change">Değiştir</string>
+    <string name="emergency_contact_empty">Kişi seçilmedi</string>
+    <string name="emergency_button">ACIL DURUM</string>
+    <string name="emergency_dialog_title">Acil Durum İşlemi Seçin</string>
+    <string name="emergency_option_112">112 - Acil Servis</string>
+    <string name="emergency_option_contacts">Yakınlarım - Konum Gönder</string>
+    <string name="emergency_112_calling">112 aranıyor... Hoparlör ve mikrofon maksimum seviyeye alındı.</string>
+    <string name="emergency_countdown_title">Konum Gönderiliyor</string>
+    <string name="emergency_countdown_msg">%d saniye sonra seçilmiş kişilerinize konumunuz gidecek. İptal etmek için \"Vazgeç\"e basın.</string>
+    <string name="emergency_sms_header">Yardım edin</string>
+    <string name="emergency_sms_body">Acil durumda size konumumu gönderiyorum: %s</string>
+    <string name="emergency_location_unavailable">Konum alınamadı. Lütfen konum iznini verin ve konumu açın.</string>
+    <string name="emergency_sms_sent">Konum %d kişiye gönderildi.</string>
+    <string name="emergency_no_contacts">Lütfen önce 3 acil kişisi seçin.</string>
+    <string name="emergency_permission_contacts">Rehber erişimi gerekli</string>
+    <string name="emergency_permission_location">Konum izni gerekli</string>
+    <string name="emergency_permission_sms">SMS gönderme izni gerekli</string>
+    <string name="emergency_permission_call">Arama izni gerekli</string>
+    <string name="emergency_permission_audio">Ses ayarları izni gerekli</string>
+    <string name="widget_emergency_title">Acil Durum</string>
+    <string name="shortcut_emergency_long">Acil Durum widget ekle</string>
+    <string name="shortcut_emergency_short">Acil Durum</string>
 </resources>
