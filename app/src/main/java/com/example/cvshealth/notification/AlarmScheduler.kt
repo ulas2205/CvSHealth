@@ -29,6 +29,7 @@ object AlarmExtras {
     const val TYPE_SNOOZE = "snooze"
     const val TYPE_WATER_CHECK = "water_check"
     const val TYPE_WEIGHT_CHECK = "weight_check"
+    const val TYPE_STEP_GOAL_CHECK = "step_goal_check"
     const val TYPE_GENERAL_REMINDER = "general_reminder"
 }
 
@@ -203,6 +204,28 @@ object AlarmScheduler {
         setAlarm(context, cal.timeInMillis, pi)
     }
 
+    /** Her gün 20:00'de gün sonu adım hedefi kontrolü: hedefe ulaşıp ulaşmadığını bildirir. */
+    fun scheduleStepGoalCheck(context: Context) {
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 20)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= now) add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val intent = Intent(context, com.example.cvshealth.receiver.AlarmReceiver::class.java).apply {
+            action = "com.example.cvshealth.action.STEP_GOAL_CHECK"
+            putExtra(AlarmExtras.KEY_TYPE, AlarmExtras.TYPE_STEP_GOAL_CHECK)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context, 777003, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        setAlarm(context, cal.timeInMillis, pi)
+    }
+
     /** Her pazar 08:00'de kilo kontrolü: son 7 günde kilo kaydı yoksa tartım bildirimi. */
     fun scheduleWeightCheck(context: Context) {
         val now = System.currentTimeMillis()
@@ -370,6 +393,7 @@ object AlarmScheduler {
         }
         scheduleWaterCheck(context)
         scheduleWeightCheck(context)
+        scheduleStepGoalCheck(context)
         // Genel hatırlatıcı listesini yeniden kur
         val prefs = context.getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
         try {

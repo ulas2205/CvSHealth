@@ -1,8 +1,15 @@
 package com.example.cvshealth
 
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -41,6 +48,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
@@ -65,6 +74,8 @@ import com.example.cvshealth.notification.AlarmScheduler
 import com.example.cvshealth.notification.NotificationHelper
 import com.example.cvshealth.report.ReportGenerator
 import com.example.cvshealth.service.HomeWatchService
+import com.example.cvshealth.widget.StepCounterWidgetProvider
+import com.example.cvshealth.widget.WidgetUpdater
 import com.google.android.material.tabs.TabLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -85,11 +96,31 @@ class MainActivity : AppCompatActivity() {
     private val db by lazy { CvSHealthDatabase.getInstance(this) }
     private lateinit var root: LinearLayout
     private lateinit var contentHost: SwipeFrameLayout
+    private var medListRoot: LinearLayout? = null
     private var tabLayoutRef: TabLayout? = null
     private var currentTab = 0
     private var built = false
 
     private var settings: AppSettings? = null
+    /** Büyük yazı modu açık mı (yaşlı kullanıcılar için). */
+    private var largeText: Boolean = false
+
+    // ------------------------------------------------------------------
+    // Adım sayacı (yerel sensör, Google Fit API'si olmadan)
+    // ------------------------------------------------------------------
+    private lateinit var sensorManager: SensorManager
+    private var stepSensor: Sensor? = null
+    private var stepListener: SensorEventListener? = null
+    /** Bugünkü ilk okuma değeri (cihaz yeniden başlatıldığında sensör sıfırlanabilir). */
+    private var stepBase: Long? = null
+    /** Zaten bildirim verilen yüzde aşamaları (25, 50, 75, 100). */
+    private val stepNotificationsSent = mutableSetOf<Int>()
+    /** Bugünkü toplam adım sayısı (sensörden; onPause'da kalıcı tutulur, gün sonu bildirimi için). */
+    private var stepCountToday: Long = 0
+
+    private lateinit var stepCountView: TextView
+    private lateinit var stepGoalView: TextView
+    private lateinit var stepPercentView: TextView
     private var medications: List<Medication> = emptyList()
     private var schedulesByMed: Map<Long, List<Schedule>> = emptyMap()
     private var todayLogs: List<IntakeLog> = emptyList()
@@ -138,6 +169,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val backupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument()
+    ) { uri ->
+        uri?.let { backupDatabaseTo(it) }
+    }
+
+    private val restoreLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { restoreDatabaseFrom(it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selectedMetric = metricFromExtra(intent.getStringExtra(EXTRA_OPEN_METRIC)) ?: MetricType.GLUCOSE
@@ -148,6 +191,15 @@ class MainActivity : AppCompatActivity() {
             MetricType.GLUCOSE -> UiType.GLUCOSE
         }
         currentTab = if (intent.hasExtra(EXTRA_OPEN_STOCK)) 1 else 0
+
+        // Uygulama simgesine uzun basımdan gelen widget shortcut'ı
+        val widgetExtra = intent.getStringExtra("open_widget")
+        when (widgetExtra) {
+            "step" -> currentTab = 3   // Diğer sekmesi (Adım Sayacı burada)
+            "meds" -> currentTab = 1   // İlaçlarım sekmesi
+            "intakes" -> currentTab = 2 // Raporlar sekmesi (Gelecek Alımlar burada)
+            else -> Unit
+        }
 
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val tabContext = ContextThemeWrapper(this, R.style.ThemeOverlay_CvSHealth_Tabs)
@@ -183,9 +235,84 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
+    override fun onPause() {
+        super.onPause()
+        stepListener?.let { sensorManager.unregisterListener(it) }
+        saveStepCount()
+    }
+
     override fun onResume() {
         super.onResume()
         if (built) refresh()
+        // Yeni gün başlangıcıysa sayacı ve aşama bildirimlerini sıfırla
+        val prefs = getSharedPreferences("cvshealth_steps", Context.MODE_PRIVATE)
+        val savedDate = prefs.getLong("steps_date", 0L)
+        if (savedDate < startOfDay(System.currentTimeMillis())) {
+            stepBase = null
+            stepCountToday = 0
+            stepNotificationsSent.clear()
+        }
+        setupStepSensor()
+    }
+
+    /** Yerel adım sayacı sensörünü başlatır (izin yoksa ister). */
+    private fun setupStepSensor() {
+        try {
+            sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+            if (stepSensor == null) {
+                return
+            }
+            // Android 10+ için aktivite tanıma izni
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.ACTIVITY_RECOGNITION
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(android.Manifest.permission.ACTIVITY_RECOGNITION),
+                    1001
+                )
+                return
+            }
+            stepListener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val raw = event.values[0].toLong()
+                    if (stepBase == null) {
+                        stepBase = raw
+                    }
+                    val current = raw - stepBase!!
+                    stepCountToday = current
+                    val goal = settings?.stepGoal ?: 8000
+                    val pct = if (goal > 0) (current * 100 / goal).coerceAtMost(100) else 0
+                    runOnUiThread {
+                        if (::stepCountView.isInitialized) {
+                            stepCountView.text = "$current adım"
+                            stepGoalView.text = "Günlük hedef: $goal"
+                            stepPercentView.text = "İlerleme: %$pct"
+                        }
+                        if (settings?.stepNotificationsEnabled == true) {
+                            for (threshold in listOf(25, 50, 75, 100)) {
+                                if (pct >= threshold && threshold !in stepNotificationsSent) {
+                                    stepNotificationsSent.add(threshold)
+                                    NotificationHelper.showGeneralReminder(
+                                        this@MainActivity,
+                                        "Adım hedefi: %$threshold ($current / $goal adım)"
+                                    )
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            sensorManager.registerListener(stepListener!!, stepSensor!!, SensorManager.SENSOR_DELAY_FASTEST)
+        } catch (_: Exception) {
+            // Sensör desteklemiyorsa sessizce geç
+        }
     }
 
     // ------------------------------------------------------------------
@@ -195,6 +322,7 @@ class MainActivity : AppCompatActivity() {
     private fun refresh() {
         lifecycleScope.launch(Dispatchers.IO) {
             settings = db.settingsDao().get() ?: AppSettings().also { db.settingsDao().save(it) }
+            largeText = settings?.fontSizeLarge == true
             medications = db.medicationDao().observeAll().first()
             schedulesByMed = medications.associate { med ->
                 med.id to db.scheduleDao().observeByMedication(med.id).first()
@@ -211,6 +339,7 @@ class MainActivity : AppCompatActivity() {
             targets = MetricType.values().associateWith { type -> db.targetDao().activeForMetric(type) }
             reminders = db.measurementReminderDao().observeAll().first()
             withContext(Dispatchers.Main) {
+                applyDarkTheme(settings?.darkTheme == true)
                 buildUi()
                 built = true
             }
@@ -256,16 +385,49 @@ class MainActivity : AppCompatActivity() {
         ))
         contentHost.addView(ScrollView(this).apply { addView(page) })
     }
+    private var medSearchText = ""
+
     private fun medicationsSection() {
         root.addView(sectionTitle("Kayıtlı İlaçlarım"))
-        if (medications.isEmpty()) {
-            root.addView(text("Henüz ilaç yok. Aşağıdan ekleyebilirsin.", 14f))
+        val search = editText("İlaç ara...").apply {
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    medSearchText = (s ?: "").toString()
+                    renderMedicationList()
+                }
+            })
         }
-        medications.forEach { med ->
+        root.addView(search)
+
+        medListRoot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(medListRoot!!)
+
+        renderMedicationList()
+
+        val addButton = button("+ İlaç Ekle") { showMedicationEditor(null) }.apply {
+            textSize = 13f
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
+        }
+        root.addView(addButton)
+    }
+
+    private fun renderMedicationList() {
+        val box = medListRoot ?: return
+        box.removeAllViews()
+        val filtered = medications.filter {
+            medSearchText.isBlank() || it.name.lowercase().contains(medSearchText.lowercase())
+        }
+        if (filtered.isEmpty()) {
+            box.addView(text("Henüz ilaç yok (aramada eşleşme yok).", 14f))
+            return
+        }
+        filtered.forEach { med ->
             val schedText = schedulesByMed[med.id].orEmpty().joinToString(", ") { it.timeHhmm }
             fun fmtStock(v: Double): String =
                 if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
-            // Stok yalnızca asgari düzeyin altındaysa görünür: ekside kırmızı eksi rakam, altında turuncu rakam.
             val stockLabel: Pair<String, Int>? = when {
                 med.currentStock < 0.0 ->
                     "Stok: ${fmtStock(med.currentStock)}" to Color.RED
@@ -273,12 +435,11 @@ class MainActivity : AppCompatActivity() {
                     "Stok: ${fmtStock(med.currentStock)}" to Color.rgb(0xEF, 0x6C, 0x00)
                 else -> null
             }
-            // Bugünkü son alımın durumu (Alındı/Ertelendi/Atlandı/Kaçırıldı)
             val lastLog = todayLogs.filter { it.medicationId == med.id }.maxByOrNull { it.plannedAt }
             val statusPair: Pair<String, Int>? = lastLog?.let { statusLabelColor(it) }
-            // İlaç adı + alınacak saatler + durum + (koşullu) stok bilgisi tek satırda
             val line = SpannableStringBuilder().apply {
                 append(med.name)
+                if (med.unit.isNotBlank()) append(" (${med.unit})")
                 if (schedText.isNotBlank()) append(" — ").append(schedText)
                 if (statusPair != null) {
                     val start = length
@@ -302,14 +463,8 @@ class MainActivity : AppCompatActivity() {
                 text = line
                 setOnClickListener { showMedicationEditor(med) }
             }
-            root.addView(titleView)
+            box.addView(titleView)
         }
-        val addButton = button("+ İlaç Ekle") { showMedicationEditor(null) }.apply {
-            textSize = 13f
-            setPadding(dp(10), dp(2), dp(10), dp(2))
-            (layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
-        }
-        root.addView(addButton)
     }
 
     private fun todaySection() {
@@ -520,9 +675,10 @@ class MainActivity : AppCompatActivity() {
                 val line = "${formatDateTime(s.measuredAt)} — B.Tansiyon ${s.value.toInt()} / " +
                     "K.Tansiyon ${d?.value?.toInt()?.toString() ?: "-"} mmHg" +
                     if (out) "  (hedef/ref dışı)" else ""
-                box.addView(text(line, 14f, color = if (out) Color.RED else Color.BLACK))
+                val tv = text(line, 14f, color = if (out) Color.RED else Color.BLACK)
+                tv.setOnClickListener { showMetricEditDialog(s) }
+                box.addView(tv)
             }
-            val asc = mine.sortedBy { it.measuredAt }
             return
         }
         if (selectedMetric == MetricType.WATER) {
@@ -553,8 +709,41 @@ class MainActivity : AppCompatActivity() {
             val out = isOutOfRange(e)
             val line = "${formatDateTime(e.measuredAt)} — ${e.value} ${e.unit}" +
                 if (out) "  (hedef/ref dışı)" else ""
-            box.addView(text(line, 14f, color = if (out) Color.RED else Color.BLACK))
+            val tv = text(line, 14f, color = if (out) Color.RED else Color.BLACK)
+            tv.setOnClickListener { showMetricEditDialog(e) }
+            box.addView(tv)
         }
+    }
+
+    /** Ölçüm kaydını düzenler veya siler. */
+    private fun showMetricEditDialog(entry: MetricEntry) {
+        val valueInput = editText(entry.value.toString(),
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val noteInput = editText("Not (isteğe bağlı)").apply { setText(entry.contextNote) }
+        val container = formLayout(
+            labeledField("Değer (${unitOf(entry.type)})", valueInput),
+            labeledField("Not", noteInput)
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Ölçümü Düzenle")
+            .setView(container)
+            .setPositiveButton("Kaydet") { _, _ ->
+                val v = valueInput.text.toString().replace(",", ".").toDoubleOrNull()
+                if (v == null) { toast("Geçerli bir sayı gir"); return@setPositiveButton }
+                val updated = entry.copy(value = v, contextNote = noteInput.text.toString().trim())
+                lifecycleScope.launch(Dispatchers.IO) {
+                    db.metricEntryDao().update(updated)
+                    withContext(Dispatchers.Main) { toast("Güncellendi"); refresh() }
+                }
+            }
+            .setNegativeButton("Sil") { _, _ ->
+                lifecycleScope.launch(Dispatchers.IO) {
+                    db.metricEntryDao().delete(entry)
+                    withContext(Dispatchers.Main) { toast("Silindi"); refresh() }
+                }
+            }
+            .setNeutralButton("Vazgeç", null)
+            .show()
     }
 
     private fun remindersSection() {
@@ -626,6 +815,27 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(fsSwitch)
 
+        val darkSwitch = Switch(this).apply {
+            text = "Karanlık tema"
+            isChecked = current.darkTheme
+            setOnCheckedChangeListener { _, checked ->
+                saveSettings(current.copy(darkTheme = checked))
+                applyDarkTheme(checked)
+            }
+        }
+        root.addView(darkSwitch)
+
+        val largeTextSwitch = Switch(this).apply {
+            text = "Büyük yazı (okunabilirlik)"
+            isChecked = current.fontSizeLarge
+            setOnCheckedChangeListener { _, checked ->
+                saveSettings(current.copy(fontSizeLarge = checked))
+                largeText = checked
+                refresh()
+            }
+        }
+        root.addView(largeTextSwitch)
+
         val snoozeInput = editText("Erteleme (dk)", InputType.TYPE_CLASS_NUMBER)
         snoozeInput.setText(current.snoozeMinutes.toString())
         root.addView(snoozeInput)
@@ -677,6 +887,37 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        root.addView(text("Bildirim ses türü", 13f, color = Color.GRAY))
+        val soundModeSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Sistem alarm sesi", "Özel ses seç")
+            )
+            setSelection(if (current.soundUri.isBlank()) 0 else 1)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position == 0) {
+                        // Sistem alarm sesi: özel sesi temizle (sadece bir şey varsa)
+                        if (current.soundUri.isNotBlank()) {
+                            saveSettings(current.copy(soundUri = "", soundTitle = ""))
+                        }
+                    } else {
+                        // Özel ses seç: kayıtlı ses yoksa seçiciyi aç
+                        if (current.soundUri.isBlank()) {
+                            val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                            }
+                            ringtonePicker.launch(intent)
+                        }
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            }
+        }
+        root.addView(soundModeSpinner)
+
         val soundText = current.soundTitle.ifBlank { "Sistem alarm sesi" }
         root.addView(text("Bildirim/alarm sesi: $soundText", 14f))
         root.addView(button("Ses Seç") {
@@ -693,6 +934,32 @@ class MainActivity : AppCompatActivity() {
         root.addView(button("Sistem varsayılanına dön") {
             saveSettings(current.copy(soundUri = "", soundTitle = ""))
         })
+
+        root.addView(text("Adım Sayacı Ayarları", 13f, color = Color.GRAY))
+        val stepGoalInput = editText("Günlük adım hedefi", InputType.TYPE_CLASS_NUMBER)
+        stepGoalInput.setText(current.stepGoal.toString())
+        root.addView(stepGoalInput)
+        root.addView(button("Adım hedefini kaydet") {
+            val v = stepGoalInput.text.toString().toIntOrNull()
+            if (v == null || v <= 0) { toast("Geçerli bir sayı gir") }
+            else {
+                saveSettings(current.copy(stepGoal = v))
+                // Widget için adım hedefini SharedPreferences'e de senkronize et
+                val prefs = getSharedPreferences("cvshealth_steps", Context.MODE_PRIVATE)
+                prefs.edit().putInt("step_goal", v).apply()
+                WidgetUpdater.updateAll(this@MainActivity)
+                toast("Adım hedefi $v olarak ayarlandı")
+            }
+        })
+
+        val stepNotifSwitch = Switch(this).apply {
+            text = "Adım aşama bildirimi (%25 / %50 / %75 / %100)"
+            isChecked = current.stepNotificationsEnabled
+            setOnCheckedChangeListener { _, checked ->
+                saveSettings(current.copy(stepNotificationsEnabled = checked))
+            }
+        }
+        root.addView(stepNotifSwitch)
     }
 
     private fun currentWifiGateway(): String? {
@@ -882,6 +1149,37 @@ class MainActivity : AppCompatActivity() {
             })
             root.addView(row)
         }
+        root.addView(sectionTitle("Yedekleme"))
+        root.addView(text("Veritabanınızı yedekleyebilir veya eski bir yedekten geri yükleyebilirsiniz.", 13f, color = Color.GRAY))
+        val brRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        brRow.addView(button("Yedekle") { backupLauncher.launch("application/octet-stream") })
+        brRow.addView(button("Geri Yükle") { restoreLauncher.launch(arrayOf("*/*")) })
+        root.addView(brRow)
+
+        root.addView(sectionTitle("Adım Sayacı"))
+        root.addView(text("Yerel adım sayacı sensörü ile günlük adımınızı takip eder. Google Fit hesabına ihtiyaç yok.", 13f, color = Color.GRAY))
+        val stepRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        stepRow.addView(text("0", 32f, bold = true).apply { stepCountView = this })
+        stepRow.addView(text(" / 8000", 18f).apply { stepGoalView = this })
+        root.addView(stepRow)
+        root.addView(text("İlerleme: %0", 16f).apply { stepPercentView = this })
+
+        // Adım hedefi hızlı ayarı (Bildirim Ayarları'ndakiyle aynı, burada hızlı erişim için)
+        val stepGoalInput = editText("Günlük adım hedefi", InputType.TYPE_CLASS_NUMBER)
+        stepGoalInput.setText((settings?.stepGoal ?: 8000).toString())
+        root.addView(stepGoalInput)
+        root.addView(button("Adım Hedefini Kaydet") {
+            val v = stepGoalInput.text.toString().toIntOrNull()
+            if (v == null || v <= 0) { toast("Geçerli bir sayı gir") }
+            else {
+                saveSettings(settings?.copy(stepGoal = v) ?: AppSettings().copy(stepGoal = v))
+                stepGoalView.text = "Günlük hedef: $v"
+                toast("Adım hedefi $v olarak ayarlandı")
+            }
+        })
     }
 
     /** Kayıtlı genel hatırlatıcıyı düzenler: satıra tıklanıldığında açılır. */
@@ -1078,15 +1376,175 @@ class MainActivity : AppCompatActivity() {
 
     private fun reportsSection() {
         root.addView(sectionTitle("Raporlar"))
-        root.addView(text("Raporlar seçili dönemde üretilir ve paylaşım menüsüyle gönderilir.", 13f, color = Color.GRAY))
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(button("Son 7 Gün PDF") { shareReport(pdf = true, days = 7) })
-        row1.addView(button("Son 30 Gün PDF") { shareReport(pdf = true, days = 30) })
-        root.addView(row1)
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(button("Son 7 Gün Excel") { shareReport(pdf = false, days = 7) })
-        row2.addView(button("Son 30 Gün Excel") { shareReport(pdf = false, days = 30) })
-        root.addView(row2)
+        root.addView(text("Raporu seçilen biçimde (PDF/Excel) ve dönemde oluşturup paylaşabilirsiniz.", 13f, color = Color.GRAY))
+        root.addView(button("Rapor Oluştur", primary = true) {
+            showReportDialog()
+        })
+    }
+
+    private fun showReportDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+
+        container.addView(text("Biçim", 13f, color = Color.GRAY))
+        val formatSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("PDF", "Excel")
+            )
+        }
+        container.addView(formatSpinner)
+
+        container.addView(text("Dönem", 13f, color = Color.GRAY))
+        val periodSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Haftalık (son 7 gün)", "Aylık (son 30 gün)", "Yıllık (son 365 gün)", "Özel aralık")
+            )
+        }
+        container.addView(periodSpinner)
+
+        val fromField = editText("Başlangıç (gg.aa.yyyy)")
+        val toField = editText("Bitiş (gg.aa.yyyy)")
+        fromField.keyListener = null; fromField.isFocusable = false; fromField.isFocusableInTouchMode = false
+        toField.keyListener = null; toField.isFocusable = false; toField.isFocusableInTouchMode = false
+        val df = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+        fun pickDate(field: EditText) {
+            val picker = com.google.android.material.datepicker.MaterialDatePicker.Builder.datePicker()
+                .setTitleText("Tarih seç").build()
+            picker.addOnPositiveButtonClickListener { dateMillis ->
+                field.setText(df.format(java.util.Date(dateMillis)))
+            }
+            picker.show(supportFragmentManager, "rapor_tarih")
+        }
+        fromField.setOnClickListener { pickDate(fromField) }
+        toField.setOnClickListener { pickDate(toField) }
+        val fromHolder = labeledField("Başlangıç tarihi", fromField)
+        val toHolder = labeledField("Bitiş tarihi", toField)
+        fromHolder.visibility = View.GONE
+        toHolder.visibility = View.GONE
+        container.addView(fromHolder)
+        container.addView(toHolder)
+
+        periodSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val custom = position == 3
+                fromHolder.visibility = if (custom) View.VISIBLE else View.GONE
+                toHolder.visibility = if (custom) View.VISIBLE else View.GONE
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        val scroll = ScrollView(this).apply { addView(container) }
+        AlertDialog.Builder(this)
+            .setTitle("Rapor Oluştur")
+            .setView(scroll)
+            .setPositiveButton("Oluştur ve Paylaş") { _, _ ->
+                val pdf = formatSpinner.selectedItemPosition == 0
+                val period = periodSpinner.selectedItemPosition
+                val now = System.currentTimeMillis()
+                val todayStart = startOfDay(now)
+                val toDay = endOfToday()
+                val from = when (period) {
+                    0 -> todayStart - 6 * 86_400_000L      // son 7 gün (bugün dahil)
+                    1 -> todayStart - 29 * 86_400_000L     // son 30 gün (bugün dahil)
+                    2 -> todayStart - 364 * 86_400_000L    // son 365 gün (bugün dahil)
+                    else -> {
+                        val f = parseDate(fromField.text.toString())
+                        val t = parseDate(toField.text.toString())
+                        if (f == null || t == null) {
+                            toast("İki tarihi de girin")
+                            return@setPositiveButton
+                        }
+                        f
+                    }
+                }
+                val to = if (period == 3) endOfDay(parseDate(toField.text.toString()) ?: toDay) else toDay
+                shareReportRange(pdf, from, to)
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun parseDate(s: String): Long? {
+        try {
+            return dfForReport.parse(s)?.time
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
+    private val dfForReport = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+
+    private fun shareReportRange(pdf: Boolean, from: Long, to: Long) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val toDay = endOfDay(to)
+            val report = ReportGenerator.collect(db, from, toDay)
+            val file = if (pdf) ReportGenerator.writePdf(this@MainActivity, report)
+            else ReportGenerator.writeExcel(this@MainActivity, report)
+            val uri = FileProvider.getUriForFile(
+                this@MainActivity, "${packageName}.fileprovider", file
+            )
+            val mime = if (pdf) "application/pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            withContext(Dispatchers.Main) {
+                startActivity(Intent.createChooser(intent, "Raporu paylaş"))
+            }
+        }
+    }
+
+    private fun endOfDay(millis: Long): Long {
+        val c = Calendar.getInstance().apply { timeInMillis = millis }
+        c.set(Calendar.HOUR_OF_DAY, 23); c.set(Calendar.MINUTE, 59)
+        c.set(Calendar.SECOND, 59); c.set(Calendar.MILLISECOND, 999)
+        return c.timeInMillis
+    }
+
+    /** Veritabanını seçilen konuma kopyalar (yedek). */
+    private fun backupDatabaseTo(uri: Uri) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dbFile = getDatabasePath("cvshealth.db")
+                if (!dbFile.exists()) {
+                    withContext(Dispatchers.Main) { toast("Veritabanı dosyası bulunamadı") }
+                    return@launch
+                }
+                val out = contentResolver.openOutputStream(uri) ?: return@launch
+                out.use { output ->
+                    dbFile.inputStream().use { input -> input.copyTo(output) }
+                }
+                withContext(Dispatchers.Main) { toast("Yedekleme kaydedildi") }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { toast("Yedekleme hatası: ${e.message ?: "bilinmiyor"}") }
+            }
+        }
+    }
+
+    /** Seçilen dosyadan veritabanını geri yükler. */
+    private fun restoreDatabaseFrom(uri: Uri) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val dbFile = getDatabasePath("cvshealth.db")
+                val tempFile = File(cacheDir, "cvshealth_restore.db")
+                val inStream = contentResolver.openInputStream(uri) ?: return@launch
+                inStream.use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                CvSHealthDatabase.closeAndReset()
+                dbFile.delete()
+                tempFile.copyTo(dbFile, overwrite = true)
+                CvSHealthDatabase.getInstance(this@MainActivity)
+                withContext(Dispatchers.Main) { toast("Geri yükleme tamamlandı"); refresh() }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { toast("Geri yükleme hatası: ${e.message ?: "bilinmiyor"}") }
+            }
+        }
     }
 
     private fun shareReport(pdf: Boolean, days: Int) {
@@ -1135,6 +1593,10 @@ class MainActivity : AppCompatActivity() {
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         )
         existing?.let { if (it.dose.isNotBlank()) dose.setText(it.dose) }
+        val form = editText("Form (örn. tablet, kapsül, şurup)")
+        existing?.let { if (it.form.isNotBlank()) form.setText(it.form) }
+        val unit = editText("Birim (örn. mg, tablet, mL)")
+        existing?.let { if (it.unit.isNotBlank()) unit.setText(it.unit) }
         val minStock = editText(
             "En az stok (isteğe bağlı)",
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -1224,6 +1686,8 @@ class MainActivity : AppCompatActivity() {
             formLayout(
                 labeledField("İlaç adı", name),
                 labeledField("Doz (örn. 1)", dose),
+                labeledField("Form (örn. tablet, kapsül)", form),
+                labeledField("Birim (örn. mg, tablet)", unit),
                 labeledField("En az stok (isteğe bağlı)", minStock),
                 labeledField("Başlangıç stoğu (isteğe bağlı)", stock),
                 labeledField("İlk doz saati (HH:mm)", timeInput),
@@ -1234,6 +1698,8 @@ class MainActivity : AppCompatActivity() {
             formLayout(
                 labeledField("İlaç adı", name),
                 labeledField("Doz (örn. 1)", dose),
+                labeledField("Form (örn. tablet, kapsül)", form),
+                labeledField("Birim (örn. mg, tablet)", unit),
                 labeledField("En az stok (isteğe bağlı)", minStock),
                 labeledField("Güncel stok", stock),
                 repeatLabel, repeatSpinner, dayRow, intervalHolder
@@ -1336,8 +1802,10 @@ class MainActivity : AppCompatActivity() {
                 val repeat = readRepeat() ?: return@setPositiveButton
                 lifecycleScope.launch(Dispatchers.IO) {
                     if (isNew) {
+                        val formText = form.text.toString().trim()
+                        val unitText = unit.text.toString().trim()
                         val med = Medication(
-                            name = medName, dose = doseText, unit = "",
+                            name = medName, dose = doseText, form = formText, unit = unitText,
                             startDate = startOfDay(now),
                             minStock = newMin, currentStock = newStock,
                             createdAt = now, updatedAt = now
@@ -1376,9 +1844,11 @@ class MainActivity : AppCompatActivity() {
                         }
                     } else {
                         val delta = newStock - existing.currentStock
+                        val formText = form.text.toString().trim()
+                        val unitText = unit.text.toString().trim()
                         db.medicationDao().update(
                             existing.copy(
-                                name = medName, dose = doseText, unit = "",
+                                name = medName, dose = doseText, form = formText, unit = unitText,
                                 minStock = newMin, maxStock = existing.maxStock, currentStock = newStock,
                                 updatedAt = now
                             )
@@ -1454,6 +1924,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Bugünkü adım sayısını gün sonu bildirimi için kalıcı tutar. */
+    private fun saveStepCount() {
+        try {
+            val prefs = getSharedPreferences("cvshealth_steps", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putLong("steps_date", startOfDay(System.currentTimeMillis()))
+                .putInt("steps_current", stepCountToday.toInt())
+                .apply()
+            // Adım sayacı widget'ını güncelle
+            updateStepCounterWidget()
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Adım sayacı widget'ını yeniden tetikler (onUpdate üzerinden veriyi tazeler). */
+    private fun updateStepCounterWidget() {
+        try {
+            val manager = AppWidgetManager.getInstance(this)
+            val component = ComponentName(this, StepCounterWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            if (ids.isNotEmpty()) {
+                val intent = Intent(this, StepCounterWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                sendBroadcast(intent)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun applyDarkTheme(enabled: Boolean) {
+        val mode = if (enabled) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        if (AppCompatDelegate.getDefaultNightMode() != mode) {
+            AppCompatDelegate.setDefaultNightMode(mode)
+            recreate()
+        }
+    }
+
     private fun isOutOfRange(entry: MetricEntry): Boolean {
         if (entry.type == MetricType.WEIGHT) {
             val t = targets[entry.type] ?: return false
@@ -1509,7 +2018,7 @@ class MainActivity : AppCompatActivity() {
     private fun text(value: String, size: Float, bold: Boolean = false, color: Int? = null): TextView =
         TextView(this).apply {
             text = value
-            textSize = size
+            textSize = if (largeText) size * 1.35f else size
             if (color != null) setTextColor(color)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(

@@ -2,5 +2,13 @@
 <resources>
     <string name="app_name">CvSHealth</string>
     <string name="widget_upcoming_title">Gelecek Alımlar</string>
+    <string name="widget_step_counter_title">Adim Sayaci</string>
+    <string name="widget_daily_meds_title">Gunluk Ilaclar</string>
     <string name="medical_disclaimer">Bu uygulama tıbbi değerlendirme değildir. Kararlarınız için doktorunuza danışın.</string>
+    <string name="shortcut_step_counter_long">Adim Sayaci widget ekle</string>
+    <string name="shortcut_step_counter_short">Adim Sayaci</string>
+    <string name="shortcut_daily_meds_long">Gunluk Ilaclar widget ekle</string>
+    <string name="shortcut_daily_meds_short">Gunluk Ilaclar</string>
+    <string name="shortcut_upcoming_intakes_long">Gelecek Alimlar widget ekle</string>
+    <string name="shortcut_upcoming_intakes_short">Gelecek Alimlar</string>
 </resources>

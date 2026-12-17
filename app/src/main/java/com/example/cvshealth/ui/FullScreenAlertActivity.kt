@@ -35,6 +35,7 @@ class FullScreenAlertActivity : AppCompatActivity() {
         const val EXTRA_MED_NAME = "med_name"
         const val EXTRA_MED_DOSE = "med_dose"
         const val EXTRA_MED_UNIT = "med_unit"
+        const val EXTRA_MED_STOCK = "med_stock"
     }
 
     private var logId: Long = -1L
@@ -54,6 +55,7 @@ class FullScreenAlertActivity : AppCompatActivity() {
         val medName = intent.getStringExtra(EXTRA_MED_NAME) ?: "İlaç"
         val medDose = intent.getStringExtra(EXTRA_MED_DOSE) ?: ""
         val medUnit = intent.getStringExtra(EXTRA_MED_UNIT) ?: ""
+        val medStock = intent.getDoubleExtra(EXTRA_MED_STOCK, -1.0)
 
         val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -89,6 +91,18 @@ class FullScreenAlertActivity : AppCompatActivity() {
             textSize = 22f
             setTextColor(fg)
             gravity = Gravity.CENTER
+        }
+        val stockView = TextView(this).apply {
+            text = if (medStock >= 0.0) {
+                val s = if (medStock == medStock.toLong().toDouble()) {
+                    medStock.toLong().toString()
+                } else medStock.toString()
+                "Kalan stok: $s ${medUnit}"
+            } else ""
+            textSize = 20f
+            setTextColor(fg)
+            gravity = Gravity.CENTER
+            visibility = if (medStock >= 0.0) android.view.View.VISIBLE else android.view.View.GONE
         }
         val disclaimer = TextView(this).apply {
             text = "Tıbbi değerlendirme değildir. İlacı doktorunuzun belirttiği şekilde kullanın."
@@ -141,6 +155,7 @@ class FullScreenAlertActivity : AppCompatActivity() {
 
         root.addView(title)
         root.addView(doseView)
+        root.addView(stockView)
         root.addView(buttonRow)
         root.addView(disclaimer.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -166,4 +181,7 @@ class FullScreenAlertActivity : AppCompatActivity() {
         super.onDestroy()
         RingtonePlayer.stop()
     }
+
+    /** Geri tuşu ile kapatılmasın: kullanıcı Alındı / Ertele / Atla / Yoksay sebat vermeli. */
+    override fun onBackPressed() = Unit
 }

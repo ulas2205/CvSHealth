@@ -19,5 +19,13 @@ data class AppSettings(
     @ColumnInfo(name = "sound_title") val soundTitle: String = "",
     /** Tam ekran uyarı açık mı. */
     @ColumnInfo(name = "full_screen_alert") val fullScreenAlert: Boolean = true,
+    /** Karanlık tema açık mı. */
+    @ColumnInfo(name = "dark_theme") val darkTheme: Boolean = false,
+    /** Yaşlı kullanıcılar için büyük yazı modu. */
+    @ColumnInfo(name = "font_size_large") val fontSizeLarge: Boolean = false,
+    /** Günlük adım hedefi (varsayılan 8000). */
+    @ColumnInfo(name = "step_goal") val stepGoal: Int = 8000,
+    /** Adım aşama bildirimi açık mı. */
+    @ColumnInfo(name = "step_notifications_enabled") val stepNotificationsEnabled: Boolean = true,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
 )

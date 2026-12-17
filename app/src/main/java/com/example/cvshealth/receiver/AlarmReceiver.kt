@@ -42,6 +42,7 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmExtras.TYPE_SNOOZE -> handleSnooze(context, db, intent)
             AlarmExtras.TYPE_WATER_CHECK -> handleWaterCheck(context, db)
             AlarmExtras.TYPE_WEIGHT_CHECK -> handleWeightCheck(context, db)
+            AlarmExtras.TYPE_STEP_GOAL_CHECK -> handleStepGoalCheck(context, db)
             AlarmExtras.TYPE_GENERAL_REMINDER -> {
                 val id = intent.getIntExtra(AlarmExtras.KEY_GENERAL_ID, 0)
                 val text = intent.getStringExtra(AlarmExtras.KEY_REMINDER_TEXT) ?: "Hatırlatıcı"
@@ -109,6 +110,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 putExtra(FullScreenAlertActivity.EXTRA_MED_NAME, medication.name)
                 putExtra(FullScreenAlertActivity.EXTRA_MED_DOSE, medication.dose)
                 putExtra(FullScreenAlertActivity.EXTRA_MED_UNIT, medication.unit)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_STOCK, medication.currentStock)
             }
             context.startActivity(alertIntent)
         }
@@ -141,6 +143,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 putExtra(FullScreenAlertActivity.EXTRA_MED_NAME, medication.name)
                 putExtra(FullScreenAlertActivity.EXTRA_MED_DOSE, medication.dose)
                 putExtra(FullScreenAlertActivity.EXTRA_MED_UNIT, medication.unit)
+                putExtra(FullScreenAlertActivity.EXTRA_MED_STOCK, medication.currentStock)
             }
             context.startActivity(alertIntent)
         }
@@ -185,6 +188,35 @@ class AlarmReceiver : BroadcastReceiver() {
             }
         } catch (_: Exception) {
         }
+    }
+
+    /** 20:00'de çalışır: bugünkü adım sayısını hedefle karşılaştırıp bildirim göster. */
+    private suspend fun handleStepGoalCheck(context: Context, db: CvSHealthDatabase) {
+        try {
+            AlarmScheduler.scheduleStepGoalCheck(context)
+            val settings = db.settingsDao().get()
+            if (settings?.stepNotificationsEnabled != true) return
+            val prefs = context.getSharedPreferences("cvshealth_steps", Context.MODE_PRIVATE)
+            val savedDate = prefs.getLong("steps_date", 0L)
+            val now = System.currentTimeMillis()
+            val todayStart = startOfDay(now)
+            val currentSteps = if (savedDate >= todayStart) prefs.getInt("steps_current", 0).toLong() else 0L
+            val goal = settings.stepGoal
+            val met = currentSteps >= goal
+            NotificationHelper.showStepGoalResult(context, currentSteps, goal, met)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startOfDay(millis: Long): Long {
+        val c = java.util.Calendar.getInstance().apply {
+            timeInMillis = millis
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        return c.timeInMillis
     }
 
     private suspend fun handleMeasurement(context: Context, db: CvSHealthDatabase, intent: Intent) {

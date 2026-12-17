@@ -4,6 +4,8 @@
 
     <!-- Bildirimler (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Adım sayacı sensörü (yerel, Google Fit API'si olmadan) -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- Titreşim, kilit ekranı/ekran uyandırma -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -35,6 +37,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Tam ekran ilaç uyarısı: kilit ekranında da görünür, ekranı açar -->
@@ -88,11 +93,43 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Widget liste servisi -->
+        <!-- Widget liste servisi: Gelecek Alımlar -->
         <service
             android:name=".widget.WidgetRemoteViewsService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- Widget liste servisi: Günlük İlaçlar -->
+        <service
+            android:name=".widget.DailyMedsRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- Ana ekran widget'ı: Adım Sayacı -->
+        <receiver
+            android:name=".widget.StepCounterWidgetProvider"
+            android:exported="true"
+            android:label="Adım Sayacı">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/step_counter_widget_info" />
+        </receiver>
+
+        <!-- Ana ekran widget'ı: Günlük İlaçlar -->
+        <receiver
+            android:name=".widget.DailyMedsWidgetProvider"
+            android:exported="true"
+            android:label="Günlük İlaçlar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/daily_meds_widget_info" />
+        </receiver>
 
         <!-- PDF/Excel rapor paylaşımı -->
         <provider

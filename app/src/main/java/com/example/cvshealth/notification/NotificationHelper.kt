@@ -144,7 +144,13 @@ object NotificationHelper {
                 if (medication.unit.isNotBlank()) append(" ").append(medication.unit)
             }
             val title = "İlaç zamanı: ${medication.name}"
-            val text = if (doseText.isNotBlank()) doseText else "İlacınızı alma vakti geldi"
+            val stockText = if (medication.currentStock >= 0.0) {
+                val s = if (medication.currentStock == medication.currentStock.toLong().toDouble()) {
+                    medication.currentStock.toLong().toString()
+                } else medication.currentStock.toString()
+                " • Stok: $s ${medication.unit}"
+            } else ""
+            val text = if (doseText.isNotBlank()) doseText else "İlacınızı alma vakti geldi" + stockText
 
             val builder = NotificationCompat.Builder(context, MED_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -277,6 +283,38 @@ object NotificationHelper {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(9101, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /** Gün sonu adım hedefi sonucu bildirimi (20:00'de gösterilir). */
+    fun showStepGoalResult(context: Context, current: Long, goal: Int, met: Boolean) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_METRIC, "STEP")
+        }
+        val pi = PendingIntent.getActivity(
+            context, 9201, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val title = if (met) "Adım hedefini tamamladın!" else "Adım hedefine ulaşılamadı"
+        val text = if (met) {
+            "Bugün $current / $goal adım attın. Harikasın, devam et!"
+        } else {
+            "Bugün $current / $goal adım attın. Hedefe ${goal - current} adım kala kaldın."
+        }
+        val notification = NotificationCompat.Builder(context, MEAS_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(9201, notification)
         } catch (_: SecurityException) {
         }
     }
