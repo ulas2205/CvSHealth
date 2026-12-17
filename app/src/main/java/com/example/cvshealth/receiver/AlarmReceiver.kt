@@ -42,20 +42,27 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmExtras.TYPE_WATER_CHECK -> handleWaterCheck(context, db)
             AlarmExtras.TYPE_WEIGHT_CHECK -> handleWeightCheck(context, db)
             AlarmExtras.TYPE_GENERAL_REMINDER -> {
+                val id = intent.getIntExtra(AlarmExtras.KEY_GENERAL_ID, 0)
                 val text = intent.getStringExtra(AlarmExtras.KEY_REMINDER_TEXT) ?: "Hatırlatıcı"
                 NotificationHelper.showGeneralReminder(context, text)
-                // Tekrarlı hatırlatıcıysa bir sonraki anı kur
+                // Tekrarlıysa listedeki kaydı güncelle ve bir sonraki anı kur
                 val prefs = context.getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
-                val repeat = prefs.getString("repeat", "ONE") ?: "ONE"
-                if (repeat != "ONE") {
-                    val next = AlarmScheduler.nextGeneralOccurrence(
-                        System.currentTimeMillis(), repeat,
-                        prefs.getString("days", "") ?: "", prefs.getLong("at", 0L)
-                    )
-                    if (next != null) {
-                        prefs.edit().putLong("at", next).apply()
-                        AlarmScheduler.scheduleGeneralReminder(context, next, text)
+                try {
+                    val arr = org.json.JSONArray(prefs.getString("list", "[]") ?: "[]")
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        if (o.optInt("id") != id) continue
+                        val repeat = o.optString("repeat", "ONE")
+                        if (repeat == "ONE") break
+                        val next = AlarmScheduler.nextGeneralOccurrence(
+                            System.currentTimeMillis(), repeat, o.optString("days", ""), o.optLong("at")
+                        ) ?: break
+                        o.put("at", next)
+                        prefs.edit().putString("list", arr.toString()).apply()
+                        AlarmScheduler.scheduleGeneralReminder(context, next, text, id)
+                        break
                     }
+                } catch (_: Exception) {
                 }
             }
             else -> handleIntake(context, db, intent)

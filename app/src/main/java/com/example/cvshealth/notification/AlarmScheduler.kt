@@ -22,6 +22,7 @@ object AlarmExtras {
     const val KEY_DOSE_AMOUNT = "dose_amount"
     const val KEY_METRIC_TYPE = "metric_type"
     const val KEY_REMINDER_TEXT = "reminder_text"
+    const val KEY_GENERAL_ID = "general_id"
 
     const val TYPE_INTAKE = "intake"
     const val TYPE_MEASUREMENT = "measurement"
@@ -225,18 +226,31 @@ object AlarmScheduler {
         setAlarm(context, cal.timeInMillis, pi)
     }
 
-    /** Genel hatırlatıcı: tek seferlik, seçilen tarih/saatte metni bildirir. */
-    fun scheduleGeneralReminder(context: Context, triggerAt: Long, text: String) {
+    /** Genel hatırlatıcı: seçilen anda metni bildirir; id başına ayrı alarm. */
+    fun scheduleGeneralReminder(context: Context, triggerAt: Long, text: String, id: Int = 0) {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = "com.example.cvshealth.action.GENERAL_REMINDER"
             putExtra(AlarmExtras.KEY_TYPE, AlarmExtras.TYPE_GENERAL_REMINDER)
             putExtra(AlarmExtras.KEY_REMINDER_TEXT, text)
+            putExtra(AlarmExtras.KEY_GENERAL_ID, id)
         }
         val pi = PendingIntent.getBroadcast(
-            context, 777003, intent,
+            context, 800_000 + id, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         setAlarm(context, triggerAt, pi)
+    }
+
+    fun cancelGeneralReminder(context: Context, id: Int) {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = "com.example.cvshealth.action.GENERAL_REMINDER"
+        }
+        val pi = PendingIntent.getBroadcast(
+            context, 800_000 + id, intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        (context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(pi)
+        pi.cancel()
     }
 
     /**
@@ -356,20 +370,29 @@ object AlarmScheduler {
         }
         scheduleWaterCheck(context)
         scheduleWeightCheck(context)
-        // Genel hatırlatıcı (SharedPreferences'ta saklanır) yeniden kur
+        // Genel hatırlatıcı listesini yeniden kur
         val prefs = context.getSharedPreferences("general_reminder", Context.MODE_PRIVATE)
-        var at = prefs.getLong("at", 0L)
-        val msg = prefs.getString("text", "") ?: ""
-        val generalRepeat = prefs.getString("repeat", "ONE") ?: "ONE"
-        if (at <= now && generalRepeat != "ONE") {
-            nextGeneralOccurrence(
-                now, generalRepeat, prefs.getString("days", "") ?: "", at
-            )?.let {
-                at = it
-                prefs.edit().putLong("at", it).apply()
+        try {
+            val arr = org.json.JSONArray(prefs.getString("list", "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("trigger", "TIME") != "TIME") continue
+                val id = o.optInt("id")
+                val msg = o.optString("text")
+                if (msg.isBlank()) continue
+                var at = o.optLong("at")
+                if (at <= now) {
+                    val next = nextGeneralOccurrence(
+                        now, o.optString("repeat", "ONE"), o.optString("days", ""), at
+                    ) ?: continue
+                    at = next
+                    o.put("at", at)
+                    prefs.edit().putString("list", arr.toString()).apply()
+                }
+                scheduleGeneralReminder(context, at, msg, id)
             }
+        } catch (_: Exception) {
         }
-        if (at > now && msg.isNotBlank()) scheduleGeneralReminder(context, at, msg)
     }
 
     private fun com.example.cvshealth.data.ReminderRepeatType.toRepeatType(): RepeatType =

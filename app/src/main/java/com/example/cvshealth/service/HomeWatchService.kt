@@ -39,7 +39,15 @@ class HomeWatchService : Service() {
         cm?.registerDefaultNetworkCallback(callback)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Hizmet yeniden başlatıldığında (ör. hatırlatıcı düzenlendiğinde) gateway'i ve
+        // tetim durumunu yenile: eski değerler kalmasın.
+        homeGateway = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("home_gateway", null)
+        fired = false
+        firstCheck = true
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         cm?.let { try { it.unregisterNetworkCallback(callback) } catch (_: Exception) { } }
@@ -50,7 +58,8 @@ class HomeWatchService : Service() {
 
     /** Ev ağında mıyız? Değilsek (bir kez) hatırlatıcıyı göster. */
     private fun check() {
-        val gw = homeGateway ?: return
+        val gw = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("home_gateway", null) ?: return
         val cm = cm ?: return
         val net = cm.activeNetwork
         val caps = net?.let { cm.getNetworkCapabilities(it) }
@@ -65,7 +74,15 @@ class HomeWatchService : Service() {
             // Servis uzaktayken başlatıldıysa hemen uyarma; bir sonraki evden ayrılışı bekle
             if (!firstCheck) {
                 val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                val text = prefs.getString("text", "") ?: ""
+                var text = ""
+                try {
+                    val arr = org.json.JSONArray(prefs.getString("list", "[]") ?: "[]")
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        if (o.optString("trigger") == "HOME_LEAVE") { text = o.optString("text"); break }
+                    }
+                } catch (_: Exception) {
+                }
                 NotificationHelper.showGeneralReminder(this, text.ifBlank { "Hatırlatıcı" })
             }
         }
